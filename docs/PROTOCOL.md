@@ -393,7 +393,12 @@ status bar counts them as blocked. A check that passes writes farm.key into
 the folder when it is missing or differs, logs "shared folder ... is
 readable from this host", and releases the messages that used to follow
 HELLO directly: the *All Lightning Rods Audio* switch, the SOUND scheme and,
-for a relay, the RELAY probe. A failed check is repeated every minute, a
+for a relay, the RELAY probe. A share that opens but refuses the write (the
+sharing wizard's Read permission) leaves the node unpaired, every command
+refused with "not paired"; from 0.5.9 the failed write is put to the operator
+in a failure dialog, once per reason, and is tried again every minute instead
+of every ten, and *Open Client's Shared Folder* re-checks a readable share as
+well, so a permission just granted is seen within seconds. A failed check is repeated every minute, a
 passed one every ten minutes; after *Open Client's Shared Folder* the check
 runs every five seconds for two minutes, so that the row clears as soon as
 the credentials typed into the Explorer prompt are in. A node that is
@@ -1241,6 +1246,29 @@ failed), when a command the agent answers with ACK has no ACK within 15 s or
 the node goes offline first (the reply watch; SET is sent in the blind), when
 a PING has no answer within its 5 s, and when a relay does not answer a RELAY
 within its wait; the event log names the node and the command each time (from 0.5.8).
+
+### Failure dialogs
+
+From 0.5.9 every command that fails to happen is also put to the operator in
+an Information dialog of its own, titled "Thunderhead: command failed", with
+the client (name and address), what was attempted in the words of the menu
+("Start Lightning 3 (Bryce 7 and 7 Pro)", "Run Remote File tools\setup.bat",
+"Shutdown Node (restart)"), the result, and, for the known points of failure,
+the fix: a share that refused the farm.key write (grant Change on the share
+and Modify on the folder), a node not yet paired, a share that refused the
+credentials (Open Client's Shared Folder and the credential prompt), a share
+path not found (Private network, File and Printer Sharing), no ACK (Lightning
+Rod not running), a connection gone or a node offline (send again when its row
+shows Online), an agent older than the command needs (Update Lightning Rod),
+and a Lightning not installed. The points covered are the ACK that answers
+`ok=no`, the gate's refusal, the reply watch (no ACK within 15 s, or the node
+offline first), a send whose connection is gone, a PING without answer, a
+checked client that is offline or whose agent is too old for the command, and
+the farm.key write of the share check. The dialogs queue and show one after
+another, never nested, so a failure that arrives while one is up waits its
+turn; the follow-ups of HELLO (the audio switch, the sound scheme) are not
+commanded and raise none, their failure being the pairing's, which has its own
+dialog. The event log and the status bar keep their lines as before.
 The agent plays Logon as its window appears, Proximity
 Connection when Thunderhead's SET answers its HELLO, which is the same
 exchange, Navigation Start after every REPORT it sends (the regular ones and

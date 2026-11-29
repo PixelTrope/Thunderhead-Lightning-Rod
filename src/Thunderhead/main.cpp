@@ -49,6 +49,7 @@ const UINT WM_UPDATE_DONE = WM_APP + 2;   // lParam: UpdateResult*
 const UINT WM_THEME_CHANGED = WM_APP + 5; // to every other top-level window of this thread: dress for the current scheme
 const UINT WM_SHARE_CHECKED = WM_APP + 6; // lParam: ShareResult* from a share check thread
 const UINT WM_COPY_DONE = WM_APP + 7;     // lParam: CopyAfter* from the copy thread: the message to send once a copy job has ended
+const UINT WM_FAILURE_NOTE = WM_APP + 8;  // show the queued failure dialogs, one after another
 const UINT_PTR kTimerId = 1;
 const UINT_PTR kNudgeTimerId = 2;   // 100 ms while a nudge SET is pending
 const UINT_PTR kFlashTimerId = 3;   // 100 ms while a row is painted in the ping color
@@ -102,26 +103,149 @@ void logEvent(const std::string& text);
 void logNode(const NodeRecord& n, const std::string& text);
 void playEventSound(SoundEvent e);
 
+// ---------------------------------------------------------------- failure dialogs
+// Every command that fails to happen is put to the operator in an Information
+// dialog of its own: the client, what was attempted, the result and, for the
+// known points of failure, the fix (from 0.5.9). The notes queue, and the
+// dialogs show one after another from WM_FAILURE_NOTE on the main window, never
+// nested, so that a failure arriving while a dialog is up waits its turn. The
+// follow-ups of HELLO (the audio switch, the sound scheme) are automatic, not
+// commanded, and raise none: their failure is the pairing's, which has its own.
+struct FailureNote { std::wstring client, attempted, result, fix; };
+std::deque<FailureNote> g_failureNotes;
+bool g_failureShowing = false;
+bool g_automaticSend = false;        // true while the follow-ups of HELLO are sent
+
+bool resultSays(const std::string& result, const char* words) { return toLower(result).find(words) != std::string::npos; }
+
+// The fix for a known failure, from the words of its result; empty when none is known.
+std::string suggestedFix(const std::string& result)
+{
+    if (resultSays(result, "did not prove it"))
+        return "The client's farm.key is not this host's. Delete farm.key from the client's shared folder; Thunderhead writes its own "
+               "at the next check and the agent reconnects by itself.";
+    if (resultSays(result, "not paired") || resultSays(result, "farm.key"))
+        return "Thunderhead writes farm.key into the client's shared folder, which must open from this host with write access. On the client, "
+               "give the account entered at the credential prompt Change permission on the share (folder Properties, Sharing, Advanced Sharing, "
+               "Permissions) and Modify on the folder. The key is written at the next check, within a minute, and the agent reconnects by itself.";
+    if (resultSays(result, "user name or password") || resultSays(result, "logon failure") || resultSays(result, "access is denied") ||
+        resultSays(result, "credential"))
+        return "Use Open Client's Shared Folder and enter an account of the client at the credential prompt, with Remember my credentials ticked.";
+    if (resultSays(result, "network path was not found") || resultSays(result, "network name cannot be found") || resultSays(result, "not readable"))
+        return "The client's shared folder must open from this host: set the client's network connection to Private, let File and Printer "
+               "Sharing through its firewall, and share its Lightning Rod folder under the farm's share name.";
+    if (resultSays(result, "no ack"))
+        return "The agent did not answer. Check that Lightning Rod is running on the client (its log is in the shared folder); restart it, "
+               "or restart the client.";
+    if (resultSays(result, "connection is gone") || resultSays(result, "went offline"))
+        return "The client disconnected before it answered. It reconnects by itself while Lightning Rod runs; send the command again when "
+               "its row shows Online.";
+    if (resultSays(result, "is offline"))
+        return "Power the client on (Wake On LAN when its MAC is known) and send the command again when its row shows Online.";
+    if (resultSays(result, "is older than"))
+        return "Update Lightning Rod on the client first (Update Lightning Rod).";
+    if (resultSays(result, "not installed"))
+        return "Install that Lightning on the client, or choose the generation that is installed there.";
+    return std::string();
+}
+
+void commandFailed(NodeRecord* n, const std::string& attempted, const std::string& result)
+{
+    FailureNote f;
+    f.client = widen(n->name.empty() ? n->mac : n->name) + (n->ip.empty() ? std::wstring() : L"  (" + widen(n->ip) + L")");
+    f.attempted = widen(attempted);
+    f.result = widen(result);
+    f.fix = widen(suggestedFix(result));
+    g_failureNotes.push_back(f);
+    if (g_main) PostMessageW(g_main, WM_FAILURE_NOTE, 0, 0);
+}
+
+void showFailureNotes()
+{
+    if (g_failureShowing) return;
+    g_failureShowing = true;
+    while (!g_failureNotes.empty()) {
+        FailureNote f = g_failureNotes.front();
+        g_failureNotes.pop_front();
+        std::wstring text = L"Client:  " + f.client + L"\n\nAttempted:  " + f.attempted + L"\n\nResult:  " + f.result;
+        if (!f.fix.empty()) text += L"\n\nFix:  " + f.fix;
+        MessageBoxW(g_main, text.c_str(), L"Thunderhead: command failed", MB_OK | MB_ICONINFORMATION);
+    }
+    g_failureShowing = false;
+}
+
+// What a command verb was, in the words of the menu, for the failure dialogs.
+std::string describeCommand(const std::string& cmd, const Message& m)
+{
+    if (cmd == "START") {
+        std::string gen = m.get("gen");
+        if (gen == "3") return "Start Lightning 3 (Bryce 7 and 7 Pro)";
+        if (gen == "2") return "Start Lightning 2 (Bryce 6.x)";
+        if (gen == "1") return "Start Lightning 1 (Bryce 5.x)";
+        return gen.empty() ? std::string("Start Lightning") : "Start Lightning " + gen;
+    }
+    if (cmd == "BATCH") return "Run Remote File" + (m.has("file") ? " " + m.get("file") : std::string());
+    if (cmd == "TEAMVIEWER") return "Start TeamViewer";
+    if (cmd == "POWER") return "Shutdown Node (" + m.get("action") + ")";
+    if (cmd == "UPDATE") return "Update Lightning Rod";
+    if (cmd == "RENAME") return "Rename Node";
+    if (cmd == "REBOOT") return "Reboot after rename";
+    if (cmd == "MESSAGE") return "Display Message";
+    if (cmd == "SHARE") return "Create Remote Shared Folder";
+    if (cmd == "RENDERHOST") return "Bryce 3D Net Render Host Toggle";
+    if (cmd == "RELAYSET") return "Set Relay Address";
+    if (cmd == "RELAY") return "Relay " + m.get("op");
+    if (cmd == "BRYCE") return "Render Job on Host (" + m.get("action") + ")";
+    if (cmd == "PRIORITY") return "Change Render Priority";
+    if (cmd == "TIME") return "Set Client Clock";
+    if (cmd == "AUDIO") return "Audio " + m.get("action");
+    if (cmd == "SOUND") return "Sound " + m.get("action");
+    if (cmd == "EXIT") return "End Lightning Rod";
+    if (cmd == "PING") return "Ping";
+    return cmd;
+}
+
+// A checked client the command could not go to because it is offline.
+void notSentOffline(NodeRecord* n, const std::string& label)
+{
+    logEvent(format("%s not sent to %s: it is offline", label.c_str(), n->name.c_str()));
+    commandFailed(n, label, "not sent: the client is offline");
+}
+
 bool verbExpectsAck(const std::string& verb) { return verb != "SET" && verb != "PING" && verb != "RELAY"; }
 
 void expectReply(NodeRecord* n, const std::string& verb)
 {
-    if (verbExpectsAck(verb)) n->pendingReplies.push_back(std::make_pair(verb, tickMs()));
+    if (!verbExpectsAck(verb)) return;
+    NodeRecord::PendingReply p;
+    p.verb = verb;
+    p.sentMs = tickMs();
+    p.automatic = g_automaticSend;
+    n->pendingReplies.push_back(p);
 }
 
 // The ACK with cmd= verb clears the oldest pending entry of that verb (BATCH and
-// MESSAGE acknowledge twice; the first ACK is the receipt).
-void replyArrived(NodeRecord* n, const std::string& verb)
+// MESSAGE acknowledge twice; the first ACK is the receipt). True when that send
+// was automatic, a follow-up of HELLO, which raises no failure dialog.
+bool replyArrived(NodeRecord* n, const std::string& verb)
 {
     for (size_t i = 0; i < n->pendingReplies.size(); ++i)
-        if (n->pendingReplies[i].first == verb) { n->pendingReplies.erase(n->pendingReplies.begin() + i); return; }
+        if (n->pendingReplies[i].verb == verb) {
+            bool automatic = n->pendingReplies[i].automatic;
+            n->pendingReplies.erase(n->pendingReplies.begin() + i);
+            return automatic;
+        }
+    return false;
 }
 
-void noReply(NodeRecord* n, const std::string& what)
+// what is logged and played as before; attempted names the command for the
+// failure dialog, and empty raises none (an automatic send).
+void noReply(NodeRecord* n, const std::string& what, const std::string& attempted = std::string())
 {
     logEvent(format("%s: %s", n->name.c_str(), what.c_str()));
     logNode(*n, what);
     playEventSound(SoundThNoReply);
+    if (!attempted.empty()) commandFailed(n, attempted, what);
 }
 
 // The one gate in front of every message Thunderhead sends to a client: nothing
@@ -130,7 +254,10 @@ void noReply(NodeRecord* n, const std::string& what)
 bool sendGated(NodeRecord* n, const Message& m)
 {
     if (m.verb != "SET" && !commandAllowed(n, m.oneLine())) { playEventSound(SoundThNoReply); return false; }
-    if (!g_server->send(n->conn, m)) { noReply(n, m.verb + " could not be sent: its connection is gone"); return false; }
+    if (!g_server->send(n->conn, m)) {
+        noReply(n, m.verb + " could not be sent: its connection is gone", g_automaticSend ? std::string() : describeCommand(m.verb, m));
+        return false;
+    }
     playEventSound(SoundThSend);
     expectReply(n, m.verb);
     return true;
@@ -1728,7 +1855,7 @@ void sendCommandMessage(const Message& m)
     int sent = 0, blocked = 0;
     for (size_t i = 0; i < targets.size(); ++i) {
         NodeRecord* n = targets[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, describeCommand(m.verb, m)); continue; }
         if (!commandAllowed(n, m.oneLine())) { ++blocked; continue; }
         if (sendGated(n, m)) {
             ++sent;
@@ -1760,7 +1887,7 @@ void exitChecked()
     bool cancelled = false;
     for (size_t i = 0; i < targets.size() && !cancelled; ++i) {
         NodeRecord* n = targets[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, "End Lightning Rod"); continue; }
         --left;
         std::wstring instruction = L"End Lightning Rod on " + widen(n->name) + L" (" + widen(n->ip) + L")?";
         std::wstring content = L"Closing Lightning Rod cannot be undone from here. " + widen(n->name) +
@@ -2077,13 +2204,14 @@ void sendVersioned(const Message& m, const std::string& label, const char* minAg
     int online = 0, sent = 0, old = 0, blocked = 0;
     for (size_t i = 0; i < targets.size(); ++i) {
         NodeRecord* n = targets[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, describeCommand(m.verb, m)); continue; }
         ++online;
         std::string agent = n->hello.get("agent");
         if (compareVersions(agent, minAgent) < 0) {
             ++old;
             logEvent(format("%s not sent to %s: agent %s is older than %s, update it first",
                             label.c_str(), n->name.c_str(), agent.c_str(), minAgent));
+            commandFailed(n, describeCommand(m.verb, m), format("not sent: agent %s is older than %s", agent.c_str(), minAgent));
             continue;
         }
         if (!commandAllowed(n, label)) { ++blocked; continue; }
@@ -2345,7 +2473,7 @@ void changeRenderPriority()
     bool cancelled = false;
     for (size_t i = 0; i < nodes.size() && !cancelled; ++i) {
         NodeRecord* n = nodes[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, "Change Render Priority"); continue; }
         --left;
         std::wstring instruction = L"Set Lightning to " + labels[radio - 200] + L" on " + widen(n->name) + L" (" + widen(n->ip) + L")?";
         std::wstring content = warning;
@@ -2875,11 +3003,12 @@ void runRemoteFile()
     int sent = 0, missing = 0, old = 0;
     for (size_t i = 0; i < targets.size(); ++i) {
         NodeRecord* n = targets[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, "Run Remote File " + file); continue; }
         std::string agent = n->hello.get("agent");
         if (compareVersions(agent, kRemoteFileAgent) < 0) {
             ++old;
             logEvent(format("%s not sent to %s: agent %s is older than %s, update it first", label.c_str(), n->name.c_str(), agent.c_str(), kRemoteFileAgent));
+            commandFailed(n, "Run Remote File " + file, format("not sent: agent %s is older than %s", agent.c_str(), kRemoteFileAgent));
             continue;
         }
         if (!relayFor(n) && !n->ip.empty()) {
@@ -3587,7 +3716,7 @@ void openSharedFolders()
         // clears as soon as they are in.
         n->shareRetryUntilMs = tickMs() + 120000;
         n->sharePrompted = false;   // the next refused check prompts again, should Explorer's own prompt not be used
-        if (n->shareState != 1) n->shareNextMs = tickMs() + 5000;
+        n->shareNextMs = tickMs() + 5000;   // a readable share too: a permission just granted on it (farm.key could not be written) is seen at once
     }
     if (paths->empty()) { delete paths; return; }
     logEvent(format("opening the shared folder of %u client(s)", (unsigned)paths->size()));
@@ -3995,10 +4124,11 @@ void createRemoteShare(const std::vector<NodeRecord*>& nodes)
     int sent = 0, old = 0;
     for (size_t i = 0; i < nodes.size(); ++i) {
         NodeRecord* n = nodes[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, "Create Remote Shared Folder"); continue; }
         if (compareVersions(n->hello.get("agent"), kShareAgent) < 0) {
             ++old;
             logEvent(format("SHARE not sent to %s: agent %s is older than %s, update it first", n->name.c_str(), n->hello.get("agent").c_str(), kShareAgent));
+            commandFailed(n, "Create Remote Shared Folder", format("not sent: agent %s is older than %s", n->hello.get("agent").c_str(), kShareAgent));
             continue;
         }
         if (sendToNode(n, m, m.oneLine())) ++sent;
@@ -4557,7 +4687,7 @@ void renameChecked()
     static bool rebootDefault = true;
     for (size_t i = 0; i < targets.size(); ++i) {
         NodeRecord* n = targets[i];
-        if (!n->online) continue;
+        if (!n->online) { notSentOffline(n, "Rename Node"); continue; }
         ++shown;
         RenameRequest req;
         req.info = L"Node " + widen(n->name) + L"   MAC " + widen(n->mac) + L"   IP " + widen(n->ip) +
@@ -4625,10 +4755,13 @@ void setOffline(NodeRecord* n, const std::string& reason)
     logEvent(format("%s offline: %s", n->name.c_str(), reason.c_str()));
     logNode(*n, "offline: " + reason);
     if (!n->pendingReplies.empty()) {
-        std::string verbs;
-        for (size_t i = 0; i < n->pendingReplies.size(); ++i) verbs += (i ? ", " : "") + n->pendingReplies[i].first;
+        std::string verbs, commanded;   // commanded: the verbs that were not automatic follow-ups of HELLO; they get the failure dialog
+        for (size_t i = 0; i < n->pendingReplies.size(); ++i) {
+            verbs += (i ? ", " : "") + n->pendingReplies[i].verb;
+            if (!n->pendingReplies[i].automatic) commanded += (commanded.empty() ? "" : ", ") + describeCommand(n->pendingReplies[i].verb, Message());
+        }
         n->pendingReplies.clear();
-        noReply(n, "went offline before answering " + verbs);
+        noReply(n, "went offline before answering " + verbs, commanded);
     }
     playEventSound(SoundThClientOffline);
     refreshRow(n);
@@ -5230,6 +5363,7 @@ bool commandAllowed(NodeRecord* n, const std::string& label)
     if (n->shareState == 1) return true;
     logEvent(format("%s not sent to %s: its shared folder is %s. Use Open Client's Shared Folder and enter the credentials Windows asks for",
                     label.c_str(), n->name.c_str(), shareStateText(n).c_str()));
+    commandFailed(n, label, "not sent: its shared folder is " + shareStateText(n));
     return false;
 }
 
@@ -5294,8 +5428,10 @@ void shareVerified(NodeRecord* n)
     if (!n->online) return;
     if (n->helloFollowupPending) {
         n->helloFollowupPending = false;
+        g_automaticSend = true;                          // not commanded: their failure raises no dialog
         sendAudioSwitch(n, g_store->settings.lrAudio);   // All Lightning Rods Audio
         sendSoundScheme(n);                              // the files of the agent's own events
+        g_automaticSend = false;
     }
     if (isRelay(n) && compareVersions(n->hello.get("agent"), kRelayAgent) >= 0) {
         Message probe = relayMessage("probe", std::string(), relayTarget(n), widen(g_store->settings.shareName));
@@ -5327,7 +5463,15 @@ void onShareChecked(ShareResult* r)
         if (prev != 1) logEvent(format("%s: shared folder %s is readable from this host%s", n->name.c_str(), narrow(r->dir).c_str(),
                                        r->keyWritten ? "; farm.key written to it" : ""));
         else if (r->keyWritten) logEvent(format("%s: farm.key written to %s", n->name.c_str(), narrow(r->dir).c_str()));
-        if (!r->keyError.empty()) logEvent(format("%s: farm.key could not be written to %s: %s", n->name.c_str(), narrow(r->dir).c_str(), r->keyError.c_str()));
+        if (!r->keyError.empty()) {
+            // The known point of failure of a new node: the share opens but was shared
+            // read-only, so the pairing cannot complete. Put to the operator once per
+            // reason, and the write is tried again every minute instead of every ten.
+            logEvent(format("%s: farm.key could not be written to %s: %s", n->name.c_str(), narrow(r->dir).c_str(), r->keyError.c_str()));
+            if (n->keyError != r->keyError) commandFailed(n, "write farm.key to " + narrow(r->dir) + " (the pairing of a new client)", r->keyError);
+            n->keyError = r->keyError;
+            n->shareNextMs = now + 60000;
+        } else n->keyError.clear();
         if (n->reportsRefused) { n->reportsRefused = false; logEvent(format("%s: its reports are accepted again from the next one", n->name.c_str())); }
         shareVerified(n);
     } else {
@@ -5554,7 +5698,7 @@ void onNet(NetEvent* e)
         logNode(*n, "<- " + e->msg.oneLine());
         bool ok = parseBool(e->msg.get("ok"));
         std::string cmd = e->msg.get("cmd"), text;
-        replyArrived(n, cmd);
+        bool automatic = replyArrived(n, cmd);   // a follow-up of HELLO: its failure raises no dialog
         if (cmd == "BATCH") {
             // Two acknowledgements per batch file: stage=started, then stage=finished.
             std::string file = e->msg.get("file");
@@ -5677,6 +5821,8 @@ void onNet(NetEvent* e)
         }
         logEvent(text);
         updateStatusBar((L"|  " + widen(text)).c_str());
+        if (!ok && !automatic && !(e->msg.get("cmd") == "BATCH" && e->msg.get("stage") == "finished"))
+            commandFailed(n, describeCommand(e->msg.get("cmd"), e->msg), e->msg.get("error"));
         if (e->msg.get("cmd") == "UPDATE" && !ok && n->updating) {
             n->updating = false;
             n->updateStaged = false;
@@ -5758,17 +5904,19 @@ void onTimer()
         if (!n->shareChecking && now >= n->shareNextMs) startShareCheck(n, n->shareState == 1 ? "periodic" : "retry");
         if (n->pingPending && now - n->pingSentMs > kPingWaitMs) {
             ++g_pingNoReply;
-            noReply(n, format("no answer within %d s of PING", (int)(kPingWaitMs / 1000)));
+            noReply(n, format("no answer within %d s of PING", (int)(kPingWaitMs / 1000)), "Ping");
             setOffline(n, format("no report within %d s of PING", (int)(kPingWaitMs / 1000)));
             pingStatus();
             continue;
         }
         // The reply watch: a command the agent should have acknowledged by now.
         for (size_t i = 0; i < n->pendingReplies.size();) {
-            if (now - n->pendingReplies[i].second > kReplyWaitMs) {
-                std::string verb = n->pendingReplies[i].first;
+            if (now - n->pendingReplies[i].sentMs > kReplyWaitMs) {
+                std::string verb = n->pendingReplies[i].verb;
+                bool automatic = n->pendingReplies[i].automatic;
                 n->pendingReplies.erase(n->pendingReplies.begin() + i);
-                noReply(n, format("no ACK to %s within %d s", verb.c_str(), (int)(kReplyWaitMs / 1000)));
+                noReply(n, format("no ACK to %s within %d s", verb.c_str(), (int)(kReplyWaitMs / 1000)),
+                        automatic ? std::string() : describeCommand(verb, Message()));
             } else ++i;
         }
         if (now - n->lastReportMs > limit) {
@@ -6549,6 +6697,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == kTimerId) onTimer(); else if (wp == kNudgeTimerId) onNudgeTimer(); else if (wp == kFlashTimerId) onFlashTimer();
         return 0;
     case WM_NET: { NetEvent* e = (NetEvent*)lp; onNet(e); delete e; return 0; }
+    case WM_FAILURE_NOTE: showFailureNotes(); return 0;
     case WM_UPDATE_DONE: { UpdateResult* r = (UpdateResult*)lp; onUpdateDone(r); delete r; return 0; }
     case WM_SHARE_CHECKED: { ShareResult* r = (ShareResult*)lp; onShareChecked(r); delete r; return 0; }
     case WM_COPY_DONE: { CopyAfter* r = (CopyAfter*)lp; onCopyDone(r); delete r; return 0; }

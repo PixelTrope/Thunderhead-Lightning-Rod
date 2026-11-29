@@ -59,7 +59,9 @@ struct NodeRecord {
     unsigned long long pingFlashUntilMs;    // the row is painted in the ping color until then (0 none)
     int shadeKey;                    // the shade conditions as last painted (see shadeKey in main.cpp); -1 never
     bool reportsRefused;             // reports arrived while its shared folder was not readable and were discarded (logged once)
-    std::vector<std::pair<std::string, unsigned long long> > pendingReplies;   // commands sent that await an ACK: verb and tickMs() of the send (see the reply watch)
+    struct PendingReply { std::string verb; unsigned long long sentMs; bool automatic; };
+    std::vector<PendingReply> pendingReplies;   // commands sent that await an ACK: verb and tickMs() of the send (see the reply watch); automatic marks the follow-ups of HELLO, which raise no failure dialog
+    std::string keyError;            // why farm.key could not be written at the latest share check; empty when it was written or was already there
 
     NodeRecord()
         : wol(false), boot(false), autoLogin(false), autoRod(false), autoLightning(false), renderHost(false), autoShutdown(false),
