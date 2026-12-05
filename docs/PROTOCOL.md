@@ -468,7 +468,9 @@ that is offline; orange for an online node whose shared folder the host has
 not read (gate closed); yellow for an online node whose agent is older than
 the agent file Thunderhead would push; metallic blue for the Bryce 3D Network
 Render Host (flag or report); turquoise for a Windows 7 client set to act as
-SMB1 relay. For one second after a node answers *Ping LR* its row is
+SMB1 relay, and from 0.6.0 a darker turquoise while that relay's latest
+probe of the share it relays to (RELAY op=probe) has failed, the shade going
+back to turquoise when a probe succeeds. For one second after a node answers *Ping LR* its row is
 painted solid blue-biased purple (R 50 %, G 0 %, B 66 %)
 with white text, so that the answer is seen beyond the Last report column
 going to 0 s. *Select Group* (List Control) selects by these tints: the
@@ -1268,7 +1270,12 @@ the farm.key write of the share check. The dialogs queue and show one after
 another, never nested, so a failure that arrives while one is up waits its
 turn; the follow-ups of HELLO (the audio switch, the sound scheme) are not
 commanded and raise none, their failure being the pairing's, which has its own
-dialog. The event log and the status bar keep their lines as before.
+dialog. From 0.6.0 the relay probe (RELAY op=probe, sent by the relay's
+verification and by the share check of the SMB1 node it relays to) raises no
+dialog either: its failure is shown by the relay's row taking the darker relay
+tint (see Inventory tints) and by the *Relay To* line of Client details, and the
+SMB1 node's own gate-closed tint. The event log and the status bar keep their
+lines as before.
 The agent plays Logon as its window appears, Proximity
 Connection when Thunderhead's SET answers its HELLO, which is the same
 exchange, Navigation Start after every REPORT it sends (the regular ones and

@@ -1333,6 +1333,9 @@ bool refreshPushVersion()
 const char* const kRelayAgent = "0.3.0";
 
 bool isRelay(const NodeRecord* n) { return n && parseBool(n->hello.get("relay")); }
+// True while the relay's latest RELAY op=probe of the share it relays to failed
+// (its row is painted the darker relay tint; no dialog is raised for it).
+bool relayProbeFailed(const NodeRecord* n) { return isRelay(n) && n->relayProbe.compare(0, 13, "does not open") == 0; }
 // The relay's destination as its Settings hold it: the client's address, or
 // (agents from 0.5.7) its computer name, which survives a changed DHCP lease.
 std::string relayTarget(const NodeRecord* n) { return n ? n->hello.get("relay_ip") : std::string(); }
@@ -5377,7 +5380,10 @@ void startShareCheck(NodeRecord* n, const char* why)
         // own verification sends covers this node as well.
         if (relay->shareState != 1 || compareVersions(relay->hello.get("agent"), kRelayAgent) < 0) { n->shareNextMs = now + 15000; return; }
         Message probe = relayMessage("probe", std::string(), n->ip, widen(g_store->settings.shareName));
-        if (!sendToNode(relay, probe, probe.oneLine())) { n->shareNextMs = now + 15000; return; }
+        g_automaticSend = true;                          // the probe is not commanded: its failure darkens the relay's row, no dialog
+        bool sent = sendToNode(relay, probe, probe.oneLine());
+        g_automaticSend = false;
+        if (!sent) { n->shareNextMs = now + 15000; return; }
         n->shareChecking = true;
         n->shareNextMs = now + 60000;
         return;
@@ -5435,7 +5441,10 @@ void shareVerified(NodeRecord* n)
     }
     if (isRelay(n) && compareVersions(n->hello.get("agent"), kRelayAgent) >= 0) {
         Message probe = relayMessage("probe", std::string(), relayTarget(n), widen(g_store->settings.shareName));
-        if (sendToNode(n, probe, probe.oneLine())) {
+        g_automaticSend = true;                          // the probe is not commanded: its failure darkens the relay's row, no dialog
+        bool sent = sendToNode(n, probe, probe.oneLine());
+        g_automaticSend = false;
+        if (sent) {
             if (NodeRecord* target = nodeOfRelayTarget(n)) { target->shareChecking = true; target->shareNextMs = tickMs() + 60000; }
         }
     }
@@ -5781,6 +5790,7 @@ void onNet(NetEvent* e)
                 n->relayProbe = ok ? "opens from there" : "does not open from there: " + e->msg.get("error");
                 text = ok ? format("RELAY probe ok on %s: \\\\%s\\%s\\ opens from there", n->name.c_str(), dest.c_str(), g_store->settings.shareName.c_str())
                           : format("RELAY probe failed on %s: %s", n->name.c_str(), e->msg.get("error").c_str());
+                refreshRow(n);                           // the relay's row takes or drops the darker relay tint
                 if (g_staticNode == n) showStaticPane(n);
                 if (NodeRecord* target = nodeAtIp(dest)) relayProbeResult(target, n, ok, e->msg.get("error"));
             } else {
@@ -5821,7 +5831,8 @@ void onNet(NetEvent* e)
         }
         logEvent(text);
         updateStatusBar((L"|  " + widen(text)).c_str());
-        if (!ok && !automatic && !(e->msg.get("cmd") == "BATCH" && e->msg.get("stage") == "finished"))
+        if (!ok && !automatic && !(e->msg.get("cmd") == "BATCH" && e->msg.get("stage") == "finished")
+            && !(cmd == "RELAY" && e->msg.get("op") == "probe"))   // RELAY expects no ACK in the reply watch, so the probe is excluded here: its failure is the darker relay tint
             commandFailed(n, describeCommand(e->msg.get("cmd"), e->msg), e->msg.get("error"));
         if (e->msg.get("cmd") == "UPDATE" && !ok && n->updating) {
             n->updating = false;
@@ -6356,13 +6367,14 @@ void drawCheckBoxCell(HDC dc, int row, COLORREF shade)
 // second after the node answered Lightning Rod Ping; offline, red; shared
 // folder not readable from this host, orange; agent older than the one to
 // push, yellow; the Bryce 3D Network Render Host, metallic blue; a Windows 7
-// client acting as SMB1 relay, turquoise.
+// client acting as SMB1 relay, turquoise, in a darker shade while its probe of
+// the share it relays to fails (RELAY op=probe answered ok=no).
 // The conditions rowShade paints, as one number, so that a change is seen.
 int shadeKey(const NodeRecord* n)
 {
     if (!n) return 0;
     return (n->online ? 1 : 0) | (n->shareState == 1 ? 2 : 0) | (nodeOutdated(n) ? 4 : 0) | (isRelay(n) ? 8 : 0) |
-           ((n->pingFlashUntilMs && tickMs() < n->pingFlashUntilMs) ? 16 : 0) | (isRenderHost(n) ? 32 : 0);
+           ((n->pingFlashUntilMs && tickMs() < n->pingFlashUntilMs) ? 16 : 0) | (isRenderHost(n) ? 32 : 0) | (relayProbeFailed(n) ? 64 : 0);
 }
 
 // The condition a row's tint states, strongest first; the ping flash is a
@@ -6394,7 +6406,8 @@ COLORREF rowShade(const NodeRecord* n, int row, COLORREF* textColor)
     case TintUnauthenticated: return mixColor(RGB(255, 140, 0), base, pct);
     case TintOutdated:        return mixColor(RGB(255, 220, 0), base, pct);
     case TintRenderHost:      return mixColor(RGB(50, 82, 123), base, pct + 10);   // metallic blue: the Bryce 3D Network Render Host
-    case TintRelay:           return mixColor(RGB(64, 224, 208), base, pct);
+    case TintRelay:           return relayProbeFailed(n) ? mixColor(RGB(32, 112, 104), base, pct + 12)   // the darker relay tint: its probe of the share it relays to failed
+                                                 : mixColor(RGB(64, 224, 208), base, pct);
     }
     return base;
 }
