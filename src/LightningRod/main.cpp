@@ -13,6 +13,7 @@
 #include "SysInfo.h"
 #include "Lightning.h"
 #include "Thermal.h"
+#include "SpeedFan.h"
 #include "Audio.h"
 #include "TeamViewer.h"
 #include "Bryce.h"
@@ -1501,15 +1502,23 @@ private:
         GetLocalTime(&lt);
         full.set("clock", format("%s %02d:%02d:%02d", localDateText(lt).c_str(), lt.wHour, lt.wMinute, lt.wSecond));
         full.set("utc_ms", format("%llu", utcNowMs()));
-        // ACPI thermal zone; empty when the board exposes none, which Thunderhead shows as n/a.
+        // ACPI thermal zone first; when the board exposes none, a running SpeedFan's
+        // hottest sensor (started here when it is installed but not running); empty
+        // when neither gives a value, which Thunderhead shows as n/a.
         int tenths = 0;
-        bool haveTemp = thermal_.read(tenths);
+        std::string tempSource;
+        if (thermal_.read(tenths)) tempSource = "the ACPI thermal zone";
+        else if (speedFan_.read(tenths)) tempSource = "SpeedFan";
+        else {
+            std::string started = speedFan_.startIfNeeded();
+            if (!started.empty()) logLine(started);
+        }
+        bool haveTemp = !tempSource.empty();
         full.set("cpu_temp_c", haveTemp ? format("%d.%d", tenths / 10, tenths % 10) : std::string());
-        static bool tempLogged = false;
-        if (!tempLogged) {
-            tempLogged = true;
-            logLine(haveTemp ? format("CPU temperature from the ACPI thermal zone: %d.%d C", tenths / 10, tenths % 10)
-                             : std::string("CPU temperature: no ACPI thermal zone reports a value, sending n/a"));
+        if (tempSource != tempSourceLogged_) {        // once per change of source, n/a included
+            tempSourceLogged_ = tempSource;
+            logLine(haveTemp ? format("CPU temperature from %s: %d.%d C", tempSource.c_str(), tenths / 10, tenths % 10)
+                             : std::string("CPU temperature: no ACPI thermal zone reports a value and SpeedFan publishes none, sending n/a"));
         }
         // Only values that differ from the last report sent in this session go on
         // the wire; the first report after HELLO therefore carries everything, and a
@@ -2359,6 +2368,8 @@ private:
     bool bryceWindowWanted_;              // BRYCE start: Bryce's window is still to be brought to the front
     unsigned long long bryceStartMs_;
     ThermalReader thermal_;
+    SpeedFanReader speedFan_;             // temperature when no ACPI zone reports one
+    std::string tempSourceLogged_;        // source of the last logged CPU temperature line
     MessageParser parser_;
     Message sent_;                   // every report value as last sent to this host
     std::vector<RunningBatch> batches_;   // batch files started by BATCH and not yet ended

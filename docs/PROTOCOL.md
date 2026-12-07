@@ -254,7 +254,15 @@ interval.
 `MSAcpi_ThermalZoneTemperature` in `root\WMI`) in degrees Celsius with one
 decimal, or empty when the node exposes no zone; Thunderhead shows it in
 Celsius and Fahrenheit, or `n/a` when it is empty. The zone is whatever the
-board firmware reports and is not always the processor itself.
+board firmware reports and is not always the processor itself. Agents from
+0.6.1 fall back, when no zone reports a value, to a running SpeedFan: the
+hottest plausible sensor (above 0 C, below 150 C) in the shared memory block
+SpeedFan publishes (`SFSharedMemory_ALM`, layout version 1, hundredths of a
+degree), which on a render node is the processor. When SpeedFan is installed
+(`Program Files\SpeedFan\speedfan.exe`) but not running, the agent starts
+it, at most once every ten minutes, and sends its readings from the report
+after SpeedFan has scanned the sensors. The agent log names the source of the
+value whenever it changes.
 
 Thunderhead may send at any time:
 

@@ -3,6 +3,7 @@ add_executable(LightningRod WIN32
     SysInfo.cpp
     Lightning.cpp
     Thermal.cpp
+    SpeedFan.cpp
     Audio.cpp
     TeamViewer.cpp
     Installed.cpp
