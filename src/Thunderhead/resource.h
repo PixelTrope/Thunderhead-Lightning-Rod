@@ -12,6 +12,7 @@
 #define IDD_RENDERJOB           110
 #define IDD_RENDERBIN           111
 #define IDD_SHARE               112
+#define IDD_ADDCLIENT           113
 
 #define IDM_FILE_EXIT           1001
 #define IDM_HELP_ABOUT          1301
@@ -81,7 +82,8 @@
 #define IDC_CMD_UTILITIES       3045
 #define IDC_CMD_CONFIGURE       3046
 #define IDC_CMD_BRYCE3D         3047
-#define IDC_CMD_LAST            3047
+#define IDC_CMD_ADD_CLIENT      3048
+#define IDC_CMD_LAST            3048
 
 // rename dialog
 #define IDC_RENAME_INFO         2301
@@ -132,6 +134,10 @@
 #define IDC_SHARE_INFO          3401
 #define IDC_SHARE_PATH          3402   // the folder on the client, a full local path
 #define IDC_SHARE_NAME          3403   // the share name
+
+// Add Client at Address dialog
+#define IDC_ADD_INFO            3501
+#define IDC_ADD_HOST            3502   // the client's computer name or IPv4 address
 
 // Render Job on Host dialog
 #define IDC_JOB_INFO            3201

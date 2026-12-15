@@ -56,6 +56,7 @@ BEGIN
             MENUITEM "Restart LR", IDC_CMD_RESTART_LR
             MENUITEM "Update LR", IDC_CMD_UPDATE
             MENUITEM "Exit LR", IDC_CMD_EXIT_LR
+            MENUITEM "Add Client at Address", IDC_CMD_ADD_CLIENT
             POPUP "Configure Client"
             BEGIN
                 MENUITEM "Bryce 3D Net Render Host Toggle", IDC_CMD_TOGGLE_RENDERHOST
@@ -270,6 +271,19 @@ BEGIN
     LTEXT           "The agent creates the folder if it is missing and shares it with everyone at share level; the folder's own permissions still apply. Needs administrator rights on the client.", -1, 10, 94, 320, 18
     DEFPUSHBUTTON   "Create", IDOK, 226, 106, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 280, 106, 50, 14
+END
+
+IDD_ADDCLIENT DIALOGEX 0, 0, 340, 118
+STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Add Client at Address"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "", IDC_ADD_INFO, 10, 8, 320, 44
+    LTEXT           "Client's computer name or IP address:", -1, 10, 58, 140, 10
+    EDITTEXT        IDC_ADD_HOST, 10, 70, 320, 13, ES_AUTOHSCROLL
+    LTEXT           "If the client's shared folder refuses this host's logon, Windows asks for the file sharing account and password.", -1, 10, 88, 320, 10
+    DEFPUSHBUTTON   "Add", IDOK, 226, 100, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 280, 100, 50, 14
 END
 
 VS_VERSION_INFO VERSIONINFO

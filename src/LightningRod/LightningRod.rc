@@ -21,7 +21,7 @@ BEGIN
 END
 
 // MS Shell Dlg maps to the dialog font of every Windows from XP on.
-IDD_LR_SETTINGS DIALOGEX 0, 0, 270, 312
+IDD_LR_SETTINGS DIALOGEX 0, 0, 270, 388
 STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Lightning Rod Settings"
 FONT 8, "MS Shell Dlg"
@@ -41,8 +41,10 @@ BEGIN
     CONTROL         "", IDC_NET_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 10, 217, 250, 54
     LTEXT           "Preferred adapter:", -1, 10, 278, 64, 10
     COMBOBOX        IDC_NET_PREFERRED, 76, 276, 184, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    DEFPUSHBUTTON   "OK", IDOK, 156, 294, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 210, 294, 50, 14
+    LTEXT           "Preferred Thunderhead hosts, one computer name or IP address per line, the first line tried first. Each is announced to directly as well as by broadcast, and its answer is taken ahead of any other host's.", IDC_HOSTS_INFO, 10, 296, 250, 26
+    EDITTEXT        IDC_HOSTS, 10, 324, 250, 40, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 156, 370, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 210, 370, 50, 14
 END
 
 VS_VERSION_INFO VERSIONINFO

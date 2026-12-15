@@ -21,3 +21,5 @@
 #define IDC_NET_INFO            2010  // the networks explanation
 #define IDC_NET_LIST            2011  // every adapter with a working address; checked = announced on
 #define IDC_NET_PREFERRED       2012  // the preferred adapter (combo box; first entry = automatic)
+#define IDC_HOSTS_INFO          2013  // the preferred hosts explanation
+#define IDC_HOSTS               2014  // preferred Thunderhead hosts, one per line, first tried first

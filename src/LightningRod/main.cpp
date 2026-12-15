@@ -39,6 +39,8 @@ namespace {
 
 const UINT WM_AGENT_UPDATE = WM_APP + 1;
 const UINT WM_SHOW_MESSAGE = WM_APP + 3;    // lParam: ShownMessage* from the agent thread; the window thread opens the window and owns it
+const UINT WM_SHOW_CHOOSER = WM_APP + 4;    // lParam: HostChooser* from the agent thread; the window thread opens the host chooser (see Preferred hosts)
+const UINT WM_CHOOSER_ADD = WM_APP + 5;     // to the chooser window: another host answered while it is open (lParam: ChooserRow*)
 // A node whose NIC has not finished DHCP when the agent starts at logon reads
 // no address, 127.x or an APIPA 169.254.x.y one, or lists no adapter with a
 // working address at all. The agent then re-reads the adapters every kIpWaitMs
@@ -112,10 +114,24 @@ volatile long g_rehello = 0;     // set by the window thread: send HELLO again w
 std::string g_netPreferred;
 std::vector<std::string> g_netOff;
 volatile long g_renet = 0;       // set by the window thread: the network settings changed
-const unsigned long long kOfferHoldMs = 1500;   // an OFFER from another announced sub-net waits this long for one from the preferred sub-net
+// Preferred hosts (agents from 0.6.2): hosts= in settings.txt, computer names
+// or dotted addresses in order of preference. Every ANNOUNCE goes to each of
+// them by unicast as well as to the broadcast addresses, so a Thunderhead on
+// any reachable sub-net can be reached, and an OFFER from a listed host is
+// taken ahead of every other, the first entry ahead of the second. Thunderhead's
+// Add Client writes connect.txt into this node's shared folder with a host to
+// append to the list (see connectRequestFile).
+std::vector<std::string> g_hosts;
+volatile long g_rehosts = 0;     // set by the window thread or the connect request: the preferred hosts changed
+// Every acceptable OFFER is gathered for kOfferHoldMs after the first one, so
+// that every Thunderhead answering the same ANNOUNCE is seen; one host is
+// connected to at once, several open the host chooser (kChooserTimeoutSec).
+const unsigned long long kOfferHoldMs = 1500;
+const int kChooserTimeoutSec = 60;
 
 std::wstring settingsFile() { return exeDirectory() + L"\\settings.txt"; }
 std::wstring relayDir() { return exeDirectory() + L"\\relay"; }   // staging folders of RELAY jobs, relay\<job>
+std::wstring connectRequestFile() { return exeDirectory() + L"\\connect.txt"; }   // Thunderhead's Add Client: host= to add to the preferred hosts
 
 void loadSettings()
 {
@@ -133,6 +149,10 @@ void loadSettings()
             std::vector<std::string> ids = split(value, ',');
             for (size_t k = 0; k < ids.size(); ++k) if (!trim(ids[k]).empty()) g_netOff.push_back(toLower(trim(ids[k])));
         }
+        else if (key == "hosts") {
+            std::vector<std::string> hs = split(value, ',');
+            for (size_t k = 0; k < hs.size(); ++k) if (!trim(hs[k]).empty()) g_hosts.push_back(trim(hs[k]));
+        }
     }
     if (g_relayIp.empty()) g_relay = false;
 }
@@ -148,7 +168,8 @@ void saveSettings()
 {
     std::string text = std::string("relay=") + boolText(g_relay) + "\r\nrelay_ip=" + g_relayIp + "\r\n" +
                        "render_host=" + boolText(g_renderHost) + "\r\n" + "render_bin=" + narrow(g_renderBin) + "\r\n" +
-                       "net_preferred=" + g_netPreferred + "\r\n" + "net_off=" + joinIds(g_netOff) + "\r\n";
+                       "net_preferred=" + g_netPreferred + "\r\n" + "net_off=" + joinIds(g_netOff) + "\r\n" +
+                       "hosts=" + joinIds(g_hosts) + "\r\n";
     if (!writeTextFile(settingsFile(), text)) logLine("settings.txt could not be written: " + lastErrorText((int)GetLastError()));
 }
 
@@ -181,6 +202,77 @@ void applyNetSettings(const std::string& preferred, const std::vector<std::strin
                 ", not announced on " + (off.empty() ? std::string("none") : joinIds(off)));
         InterlockedExchange(&g_renet, 1);
     }
+}
+
+std::vector<std::string> hostsSnapshot()
+{
+    EnterCriticalSection(&g_settingsLock);
+    std::vector<std::string> hs = g_hosts;
+    LeaveCriticalSection(&g_settingsLock);
+    return hs;
+}
+
+std::string hostsText(const std::vector<std::string>& hs)
+{
+    return hs.empty() ? std::string("none") : joinIds(hs);
+}
+
+// A preferred host entry as the Settings dialog and connect.txt accept it: a
+// dotted IPv4 address or a computer name (letters, digits, hyphens and dots).
+bool validHostEntry(const std::string& s)
+{
+    if (s.empty() || s.size() > 253 || s[0] == '-' || s[0] == '.') return false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
+    }
+    return true;
+}
+
+// The preferred hosts as the Settings dialog or a connect request leaves them:
+// saved, and the agent thread told to announce to them at once.
+void applyHosts(const std::vector<std::string>& hs, const char* by)
+{
+    EnterCriticalSection(&g_settingsLock);
+    bool changed = hs != g_hosts;
+    g_hosts = hs;
+    if (changed) saveSettings();
+    LeaveCriticalSection(&g_settingsLock);
+    if (changed) {
+        logLine(std::string("preferred hosts changed by ") + by + ": " + hostsText(hs));
+        InterlockedExchange(&g_rehosts, 1);
+    }
+}
+
+// Thunderhead's Add Client leaves connect.txt in this node's shared folder:
+// host= (a name or address, once or more) to append to the preferred hosts,
+// and for the log address= and port= of the host that wrote it. The file is
+// consumed, the hosts appended where new, and the agent announces to them at
+// once; a session already open is kept, since the list only orders the next
+// choice. True when the file was there.
+bool takeConnectRequest()
+{
+    std::wstring path = connectRequestFile();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    std::string text = readTextFile(path);
+    if (!DeleteFileW(path.c_str())) { logLine("connect.txt could not be removed: " + lastErrorText((int)GetLastError())); return false; }
+    std::vector<std::string> lines = split(text, '\n');
+    std::vector<std::string> hs = hostsSnapshot(), added;
+    std::string from;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        size_t eq = lines[i].find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = trim(lines[i].substr(0, eq)), value = trim(lines[i].substr(eq + 1));
+        if (key == "host" && validHostEntry(value)) {
+            bool have = false;
+            for (size_t k = 0; k < hs.size(); ++k) if (_stricmp(hs[k].c_str(), value.c_str()) == 0) have = true;
+            if (!have) { hs.push_back(value); added.push_back(value); }
+        } else if (key == "from") from = value;
+    }
+    logLine("connect request from Thunderhead" + (from.empty() ? std::string() : " at " + from) + ": " +
+            (added.empty() ? std::string("every host named is already a preferred host") : "preferred host(s) added: " + joinIds(added)));
+    if (!added.empty()) applyHosts(hs, "connect.txt");
+    return true;
 }
 
 // One adapter as the Details windows of both programs show it and as HELLO
@@ -592,7 +684,29 @@ struct AgentStatus {
     StaticInfo info;
     std::vector<NetAdapter> nets;    // every adapter with a working address, as last read
     Message report;
-    AgentStatus() : connected(false), waitingIp(false), ipTry(0), keyed(false), hostAuthenticated(false), intervalSec(kDefaultReportInterval), haveReport(false) { memset(&lastReportTime, 0, sizeof(lastReportTime)); }
+    int choosing;                    // hosts in the open host chooser; 0 when none is open
+    AgentStatus() : connected(false), waitingIp(false), ipTry(0), keyed(false), hostAuthenticated(false), intervalSec(kDefaultReportInterval), haveReport(false), choosing(0) { memset(&lastReportTime, 0, sizeof(lastReportTime)); }
+};
+
+// ---- host chooser -----------------------------------------------------------
+// When more than one Thunderhead answers an ANNOUNCE, the agent thread fills a
+// HostChooser and posts it to the window thread (WM_SHOW_CHOOSER), which opens
+// a window listing the hosts with a countdown of kChooserTimeoutSec; the user
+// picks one, or the marked host (the best by the preference rules) is taken at
+// the timeout. Rows that answer while the window is open are posted after it
+// (WM_CHOOSER_ADD). The window thread sets done last, after the window is
+// gone; the agent thread, which polls done, then owns the struct again.
+struct ChooserRow { std::string host, ip, why; int port; };
+struct HostChooser {
+    std::vector<ChooserRow> rows;
+    int defaultIndex;
+    int timeoutSec;
+    HWND window, text, list, countdown, connectButton;
+    HFONT font;
+    unsigned long long startMs;
+    volatile long done;              // 1 once the window is gone and chosen holds the answer
+    int chosen;                      // row index; -1 timeout or closed (the default row); -2 abandoned by the agent
+    HostChooser() : defaultIndex(0), timeoutSec(kChooserTimeoutSec), window(NULL), text(NULL), list(NULL), countdown(NULL), connectButton(NULL), font(NULL), startMs(0), done(0), chosen(-1) {}
 };
 
 // An address the agent can work from: not empty, not the 0.0.0.0 of a NIC
@@ -987,6 +1101,7 @@ public:
         bryceWindowWanted_ = false;
         bryceStartMs_ = 0;
         hostAddrN_ = 0;
+        lastFilePollMs_ = 0;
         InitializeCriticalSection(&lock_);
     }
     ~Agent() { DeleteCriticalSection(&lock_); }
@@ -1041,6 +1156,7 @@ public:
                        key_.empty() ? "absent (Thunderhead writes it into this folder through the share)" : "present",
                        renderHostSetting() ? "on" : "off"));
         logNetworks();
+        resolveHosts(true);
         logLine(format("os=%s cpu=%s %d MHz cores=%d mem=%d MB usable, %d MB installed, type %s disk=%d MB board=%s chipset=%s gpu=%s vram=%d MB",
                        info_.os.c_str(), info_.cpu.c_str(), info_.cpuMhz, info_.cores, info_.memMb, info_.memInstalledMb,
                        info_.memType.empty() ? "n/a" : info_.memType.c_str(), info_.diskTotalMb,
@@ -1247,6 +1363,15 @@ private:
         std::vector<unsigned long> targets;
         for (size_t i = 0; i < nets_.size(); ++i) if (!netIsOff(off, nets_[i].id)) targets.push_back(nets_[i].broadcast());
         if (targets.empty()) targets.push_back(INADDR_BROADCAST);
+        // The preferred hosts by unicast as well, every address each name
+        // resolved to, so that a host on a sub-net the broadcasts do not reach is
+        // still found; an address already among the targets is sent to once.
+        for (size_t h = 0; h < hosts_.size(); ++h)
+            for (size_t a = 0; a < hosts_[h].addrs.size(); ++a) {
+                bool have = false;
+                for (size_t t = 0; t < targets.size(); ++t) if (targets[t] == hosts_[h].addrs[a]) have = true;
+                if (!have) targets.push_back(hosts_[h].addrs[a]);
+            }
         for (size_t i = 0; i < targets.size(); ++i) {
             sockaddr_in to;
             memset(&to, 0, sizeof(to));
@@ -1257,30 +1382,138 @@ private:
         }
     }
 
-    // An OFFER is taken from a host on an announced sub-net only. One from the
-    // preferred adapter's sub-net (the identity address) is connected to at
-    // once; one from another announced sub-net is held for kOfferHoldMs so that
-    // a host on the preferred sub-net, answering the same ANNOUNCE, wins.
+    // ---- preferred hosts ---------------------------------------------------
+    // Each entry of hosts= resolved: a dotted address as it is, a name through
+    // getaddrinfo to every IPv4 address it has (a host with two adapters
+    // registers both). Resolution is repeated with the network re-reads, so a
+    // host that comes up later is reached; a name that does not resolve is
+    // logged when that changes, and still matches an OFFER by its host= field.
+    struct PreferredHost { std::string entry; std::vector<unsigned long> addrs; bool resolved; };
+
+    void resolveHosts(bool log)
+    {
+        std::vector<std::string> entries = hostsSnapshot();
+        std::vector<PreferredHost> fresh;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            PreferredHost h;
+            h.entry = entries[i];
+            h.resolved = false;
+            if (validIpText(h.entry)) {
+                unsigned long n = inet_addr(h.entry.c_str());
+                if (n != INADDR_NONE) { h.addrs.push_back(n); h.resolved = true; }
+            } else {
+                addrinfo hints, *res = NULL;
+                memset(&hints, 0, sizeof(hints));
+                hints.ai_family = AF_INET;
+                if (getaddrinfo(h.entry.c_str(), NULL, &hints, &res) == 0 && res) {
+                    for (addrinfo* a = res; a; a = a->ai_next)
+                        if (a->ai_family == AF_INET && a->ai_addr) h.addrs.push_back(((const sockaddr_in*)a->ai_addr)->sin_addr.s_addr);
+                    freeaddrinfo(res);
+                    h.resolved = !h.addrs.empty();
+                }
+            }
+            // Logged at start, when the list changes, and when an entry's resolution changes.
+            bool was = false, known = false;
+            for (size_t k = 0; k < hosts_.size(); ++k) if (hosts_[k].entry == h.entry) { known = true; was = hosts_[k].resolved; }
+            if (log || !known || was != h.resolved) {
+                std::string addrs;
+                for (size_t a = 0; a < h.addrs.size(); ++a) addrs += (a ? ", " : "") + ipText(h.addrs[a]);
+                logLine(format("preferred host %u: %s%s", (unsigned)i + 1, h.entry.c_str(),
+                               h.resolved ? (validIpText(h.entry) ? "" : (" resolves to " + addrs).c_str())
+                                          : " does not resolve; announced to once it does, and still matched by the host= of an OFFER"));
+            }
+            fresh.push_back(h);
+        }
+        if (log && entries.empty()) logLine("preferred hosts: none; the broadcasts alone find Thunderhead");
+        hosts_ = fresh;
+    }
+
+    // The place of an OFFER's host in the preferred list, 0 first; -1 when it
+    // is not listed. An entry that is a name matches the host= the OFFER
+    // carries or any address the name resolved to; an address entry matches
+    // the address the OFFER came from.
+    int hostRank(unsigned long fromN, const std::string& hostName) const
+    {
+        for (size_t h = 0; h < hosts_.size(); ++h) {
+            if (!validIpText(hosts_[h].entry) && !hostName.empty() && _stricmp(hosts_[h].entry.c_str(), hostName.c_str()) == 0) return (int)h;
+            for (size_t a = 0; a < hosts_[h].addrs.size(); ++a) if (hosts_[h].addrs[a] == fromN) return (int)h;
+        }
+        return -1;
+    }
+
+    // connect.txt (Thunderhead's Add Client) is looked for every few seconds in
+    // both phases; the hosts it adds are resolved at once.
+    void pollConnectRequest()
+    {
+        unsigned long long now = tickMs();
+        if (now - lastFilePollMs_ < 5000) return;
+        lastFilePollMs_ = now;
+        takeConnectRequest();
+    }
+
+    // One Thunderhead that answered: an OFFER, where it came from, and why it
+    // ranks where it does. rank: the place in the preferred hosts (0 first), 1000
+    // the preferred adapter's sub-net, 1001 another announced sub-net; ties go
+    // to the earlier answer. The OFFER is replaced by each newer one from the
+    // same host, so that the challenge token signed in HELLO is the latest.
+    struct Candidate { Message offer; sockaddr_in from; int rank; std::string why; unsigned long long firstMs; };
+
+    static size_t bestCandidate(const std::vector<Candidate>& c)
+    {
+        size_t best = 0;
+        for (size_t i = 1; i < c.size(); ++i) if (c[i].rank < c[best].rank) best = i;
+        return best;
+    }
+
+    ChooserRow* chooserRowOf(const Candidate& c)
+    {
+        ChooserRow* r = new ChooserRow();
+        r->host = c.offer.get("host");
+        r->ip = ipText(c.from);
+        r->port = c.offer.getInt("port", kDefaultTcpPort);
+        r->why = c.why;
+        return r;
+    }
+
+    void setChoosing(int count)
+    {
+        EnterCriticalSection(&lock_);
+        status_.choosing = count;
+        LeaveCriticalSection(&lock_);
+        notify();
+    }
+
+    // An OFFER is taken from a preferred host, or from a host on an announced
+    // sub-net; a held farm.key must be proved by it. Every acceptable OFFER is
+    // gathered for kOfferHoldMs after the first, so that every Thunderhead that
+    // answered the same ANNOUNCE is seen: one host is connected to, the first
+    // preferred host before the second, a preferred host before the preferred
+    // adapter's sub-net, that before another announced sub-net, the earlier
+    // answer before the later; several hosts open the host chooser on the
+    // window thread, and the choice, or the best host at its timeout, is
+    // connected to with that host's latest OFFER.
     void announcePhase()
     {
         unsigned long long nextAnnounce = 0;
         bool logged = false;
-        bool havePending = false;
-        Message pending;
-        sockaddr_in pendingFrom;
-        memset(&pendingFrom, 0, sizeof(pendingFrom));
-        unsigned long long pendingSinceMs = 0;
-        std::string pendingVia;
+        std::vector<Candidate> cands;
+        unsigned long long gatherSinceMs = 0;
+        HostChooser* chooser = NULL;
         unsigned long long startMs = tickMs();
         unsigned long long nextAlarm = startMs + kAnnounceAlarmMs;
         unsigned long long nextReread = startMs + kNetRereadMs;
         while (tcp_ == INVALID_SOCKET) {
             unsigned long long now = tickMs();
             pollKey();
+            pollConnectRequest();
+            if (InterlockedExchange(&g_rehosts, 0)) {
+                resolveHosts(false);
+                nextAnnounce = 0;
+            }
             if (InterlockedExchange(&g_renet, 0)) {
                 rereadNetworks();
                 logNetworks();
-                havePending = false;
+                abandonChooser(chooser, cands, "the network settings changed");
                 nextAnnounce = 0;
             }
             // The adapters are re-read every kNetRereadMs: a lease lost takes the
@@ -1289,27 +1522,64 @@ private:
                 nextReread = now + kNetRereadMs;
                 std::string before = netsKey();
                 rereadNetworks();
+                resolveHosts(false);
                 if (!networkReady()) {
                     logLine(format("working address lost while announcing (read \"%s\"); waiting for one", info_.ip.c_str()));
+                    abandonChooser(chooser, cands, "the working address was lost");
                     return;   // run() goes back to acquireAddress
                 }
                 if (netsKey() != before) {
                     logLine("adapters changed while announcing");
                     logNetworks();
-                    havePending = false;
+                    abandonChooser(chooser, cands, "the adapters changed");
                     nextAnnounce = 0;
                 }
             }
-            // No host on an announced sub-net has answered since announcing began:
-            // the alarm, then again every kAnnounceAlarmMs.
+            // No host has answered since announcing began: the alarm, then again every kAnnounceAlarmMs.
             if (now >= nextAlarm) {
                 nextAlarm = now + kAnnounceAlarmMs;
-                logLine(format("no Thunderhead on an announced sub-net for %llu s; alarm", (now - startMs) / 1000));
-                playEventSound(SoundLrBadIp);
+                if (cands.empty()) {
+                    logLine(format("no Thunderhead on an announced sub-net or among the preferred hosts for %llu s; alarm", (now - startMs) / 1000));
+                    playEventSound(SoundLrBadIp);
+                }
             }
-            if (havePending && now - pendingSinceMs >= kOfferHoldMs) {
-                havePending = false;
-                connectOffer(pending, pendingFrom, "sub-net of " + pendingVia + ", no OFFER from the preferred sub-net within " + format("%u", (unsigned)kOfferHoldMs) + " ms");
+            // The gathering window has passed: one host connects, several ask.
+            if (!chooser && !cands.empty() && now - gatherSinceMs >= kOfferHoldMs) {
+                if (cands.size() == 1) {
+                    connectOffer(cands[0].offer, cands[0].from, cands[0].why);
+                    cands.clear();
+                    continue;
+                }
+                chooser = new HostChooser();
+                for (size_t i = 0; i < cands.size(); ++i) { ChooserRow* r = chooserRowOf(cands[i]); chooser->rows.push_back(*r); delete r; }
+                chooser->defaultIndex = (int)bestCandidate(cands);
+                logLine(format("%u Thunderheads answered; asking which to report to, %s (%s) is taken in %d s without an answer",
+                               (unsigned)cands.size(), cands[chooser->defaultIndex].offer.get("host").c_str(),
+                               ipText(cands[chooser->defaultIndex].from).c_str(), kChooserTimeoutSec));
+                if (!g_window || !PostMessageW(g_window, WM_SHOW_CHOOSER, 0, (LPARAM)chooser)) {
+                    delete chooser;
+                    chooser = NULL;
+                    size_t b = bestCandidate(cands);
+                    connectOffer(cands[b].offer, cands[b].from, cands[b].why + ", no window for the host chooser");
+                    cands.clear();
+                    continue;
+                }
+                setChoosing((int)cands.size());
+            }
+            // The chooser answered (or timed out, or was closed): connect to the
+            // chosen host, the default one without a choice. The agent thread
+            // ends the wait itself a little after the window's own timeout, in
+            // case the window never opened.
+            if (chooser && (InterlockedCompareExchange(&chooser->done, 0, 0) != 0 || now - gatherSinceMs > (unsigned long long)(kChooserTimeoutSec + 15) * 1000)) {
+                bool answered = InterlockedCompareExchange(&chooser->done, 0, 0) != 0;
+                int chosen = answered ? chooser->chosen : -1;
+                size_t pick = chosen >= 0 && chosen < (int)cands.size() ? (size_t)chosen : bestCandidate(cands);
+                std::string why = cands[pick].why + (chosen >= 0 ? ", chosen in the host chooser" : answered ? ", the host chooser's default" : ", the host chooser did not answer");
+                if (answered) delete chooser;   // else the window thread still holds it; a leak of one struct is preferred to a use after free
+                chooser = NULL;
+                setChoosing(0);
+                connectOffer(cands[pick].offer, cands[pick].from, why);
+                cands.clear();
                 continue;
             }
             if (now >= nextAnnounce) {
@@ -1318,7 +1588,9 @@ private:
                 if (!logged) { logLine("announcing, waiting for Thunderhead"); logged = true; }
             }
             long long waitMs = (long long)(nextAnnounce - now);
+            if (!cands.empty() && waitMs > 200) waitMs = 200;   // the gathering window and the chooser are watched closely
             if (waitMs > 1000) waitMs = 1000;
+            if (waitMs < 0) waitMs = 0;
             fd_set rd;
             FD_ZERO(&rd);
             FD_SET(udp_, &rd);
@@ -1332,8 +1604,9 @@ private:
                 Message m;
                 if (!parseMessage(std::string(buf, (size_t)n), m) || m.verb != "OFFER") continue;
                 int port = m.getInt("port", kDefaultTcpPort);
-                const NetAdapter* via = announcedSubnetOf(from.sin_addr.s_addr);
-                if (!via) {
+                int rank = hostRank(from.sin_addr.s_addr, m.get("host"));
+                const NetAdapter* via = rank >= 0 ? NULL : announcedSubnetOf(from.sin_addr.s_addr);
+                if (rank < 0 && !via) {
                     // The host's sub-net is not among the announced ones as last read:
                     // the adapters are re-read before the OFFER is judged, since a lease
                     // that arrived after the last read is the usual reason.
@@ -1342,10 +1615,10 @@ private:
                     if (netsKey() != before) { logLine("adapters changed; re-read for an OFFER"); logNetworks(); }
                     via = announcedSubnetOf(from.sin_addr.s_addr);
                 }
-                if (!via) {
+                if (rank < 0 && !via) {
                     if (now - lastRejectLogMs_ > 60000) {
                         lastRejectLogMs_ = now;
-                        logLine(format("OFFER from %s (%s) port %d ignored: not on an announced sub-net", ipText(from).c_str(), m.get("host").c_str(), port));
+                        logLine(format("OFFER from %s (%s) port %d ignored: not a preferred host and not on an announced sub-net", ipText(from).c_str(), m.get("host").c_str(), port));
                     }
                     continue;
                 }
@@ -1365,18 +1638,39 @@ private:
                         continue;
                     }
                 }
-                if (via->ip == info_.ip) {
-                    havePending = false;
-                    connectOffer(m, from, "preferred sub-net");
-                } else if (!havePending) {
-                    havePending = true;
-                    pending = m;
-                    pendingFrom = from;
-                    pendingSinceMs = now;
-                    pendingVia = via->desc;
+                // A known host refreshes its OFFER; a new one joins the candidates and the open chooser.
+                size_t k = 0;
+                while (k < cands.size() && cands[k].from.sin_addr.s_addr != from.sin_addr.s_addr) ++k;
+                if (k < cands.size()) { cands[k].offer = m; cands[k].from = from; continue; }
+                Candidate c;
+                c.offer = m;
+                c.from = from;
+                c.firstMs = now;
+                if (rank >= 0) { c.rank = rank; c.why = format("preferred host %d (%s)", rank + 1, hosts_[rank].entry.c_str()); }
+                else if (via->ip == info_.ip) { c.rank = 1000; c.why = "preferred sub-net"; }
+                else { c.rank = 1001; c.why = "sub-net of " + via->desc; }
+                if (cands.empty()) { gatherSinceMs = now; c.why += ", answered first"; }
+                cands.push_back(c);
+                if (chooser && g_window) {
+                    ChooserRow* r = chooserRowOf(c);
+                    if (!PostMessageW(g_window, WM_CHOOSER_ADD, 0, (LPARAM)r)) delete r;
+                    setChoosing((int)cands.size());
                 }
             }
         }
+    }
+
+    // Closes an open chooser without a choice and drops the candidates: what
+    // was gathered no longer applies. The window thread is asked to close the
+    // window (WM_CHOOSER_ADD with no row); the struct is left to it.
+    void abandonChooser(HostChooser*& chooser, std::vector<Candidate>& cands, const char* why)
+    {
+        if (!cands.empty()) logLine(std::string("the Thunderheads gathered are dropped: ") + why);
+        cands.clear();
+        if (!chooser) return;
+        if (g_window) PostMessageW(g_window, WM_CHOOSER_ADD, 1, 0);
+        chooser = NULL;
+        setChoosing(0);
     }
 
     // Connects to the host an acceptable OFFER came from and sends HELLO.
@@ -2288,6 +2582,8 @@ private:
         while (tcp_ != INVALID_SOCKET) {
             tryTeamViewerWindow();
             tryBryceWindow();
+            pollConnectRequest();
+            if (InterlockedExchange(&g_rehosts, 0)) resolveHosts(false);   // the list orders the next choice; this session is kept
             if (tickMs() >= nextReread) {
                 // A lease renewed with another address, or lost, ends the session: the
                 // node announces again from the new address, or waits for one.
@@ -2383,6 +2679,8 @@ private:
     bool hostAuthenticated_;              // the OFFER of this session proved the key
     unsigned long long lastKeyPollMs_;    // tickMs() of the last re-read of farm.key while unpaired
     unsigned long long lastRejectLogMs_;  // tickMs() of the last "OFFER rejected" line
+    unsigned long long lastFilePollMs_;   // tickMs() of the last look for connect.txt
+    std::vector<PreferredHost> hosts_;    // hosts= resolved, in order of preference
     int intervalSec_;
     unsigned long long nextReport_;
     CRITICAL_SECTION lock_;
@@ -2469,6 +2767,8 @@ void refreshAll()
                             s.ipTry >= kIpTries ? "Network Error: " : "", s.badIp.c_str(),
                             s.nets.empty() && validAddress(s.badIp) ? ", no adapter holds a working address" : "",
                             (unsigned)(kIpWaitMs / 1000), s.ipTry));
+    } else if (s.choosing > 0) {
+        host = widen(format("Not connected: %d Thunderheads answered; choose the host to report to in the window that opened, or wait for its countdown", s.choosing));
     } else {
         host = L"Not connected: announcing, waiting for Thunderhead";
     }
@@ -2512,6 +2812,7 @@ void refreshAll()
             setRow(row++, label.c_str(), widen(netText(s.nets[k], i.ip, pref, off)));
         }
     }
+    setRow(row++, L"Preferred hosts",     widen(hostsText(hostsSnapshot())));
     setRow(row++, L"Agent",               TLR_VERSION_WSTRING);
     setRow(row++, L"OS",                  widen(i.os));
     setRow(row++, L"CPU",                 widen(i.cpu));
@@ -2704,6 +3005,13 @@ INT_PTR CALLBACK settingsDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                         L"a host on the preferred adapter's sub-net is chosen first. The preferred adapter's address and MAC identify "
                         L"this node to Thunderhead. Kept for the next start.");
         fillNetworkControls(dlg);
+        {
+            std::vector<std::string> hs = hostsSnapshot();
+            std::string lines;
+            for (size_t k = 0; k < hs.size(); ++k) lines += hs[k] + "\r\n";
+            SetDlgItemTextW(dlg, IDC_HOSTS, widen(lines).c_str());
+            SendDlgItemMessageW(dlg, IDC_HOSTS, EM_LIMITTEXT, 4000, 0);
+        }
         return TRUE;
     }
     case WM_COMMAND:
@@ -2745,11 +3053,31 @@ INT_PTR CALLBACK settingsDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             std::string netPref;
             std::vector<std::string> netOff;
             if (!readNetworkControls(dlg, netPref, netOff)) return TRUE;
+            std::vector<std::string> hosts;
+            {
+                int len = GetWindowTextLengthW(GetDlgItem(dlg, IDC_HOSTS)) + 1;
+                std::vector<wchar_t> text((size_t)len + 1);
+                GetDlgItemTextW(dlg, IDC_HOSTS, &text[0], len);
+                std::vector<std::string> lines = split(narrow(&text[0]), '\n');
+                for (size_t k = 0; k < lines.size(); ++k) {
+                    std::string h = trim(lines[k]);
+                    if (h.empty()) continue;
+                    if (!validHostEntry(h)) {
+                        MessageBoxW(dlg, (L"\"" + widen(h) + L"\" is not a computer name or an IPv4 address. Enter one preferred Thunderhead host per line, "
+                                          L"for example UR or 192.168.2.172, the first line tried first.").c_str(), L"Lightning Rod Settings", MB_OK | MB_ICONWARNING);
+                        return TRUE;
+                    }
+                    bool have = false;
+                    for (size_t j = 0; j < hosts.size(); ++j) if (_stricmp(hosts[j].c_str(), h.c_str()) == 0) have = true;
+                    if (!have) hosts.push_back(h);
+                }
+            }
             applyRelaySetting(on, ip, s.info.ip);   // the checks above make it succeed
             applyRenderHostSetting(g_dlgRenderHost);   // reaches Thunderhead with the next report
             bool binChanged = false;
             applyRenderBin(bin, binChanged);
             applyNetSettings(netPref, netOff);
+            applyHosts(hosts, "Settings");
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -2759,12 +3087,24 @@ INT_PTR CALLBACK settingsDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+HostChooser* g_chooser = NULL;   // the open host chooser; window thread only
+void openChooser(HostChooser* hc);
+void chooserAddRow(HostChooser* hc, const ChooserRow& r);
+void abandonChooserWindow();
+
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_SIZE: layout(hwnd); return 0;
     case WM_AGENT_UPDATE: refreshAll(); return 0;
     case WM_SHOW_MESSAGE: openMessageWindow((ShownMessage*)lp); return 0;
+    case WM_SHOW_CHOOSER: openChooser((HostChooser*)lp); return 0;
+    case WM_CHOOSER_ADD: {
+        ChooserRow* r = (ChooserRow*)lp;
+        if (wp == 1) abandonChooserWindow();            // the agent dropped what it gathered
+        else if (r) { if (g_chooser) chooserAddRow(g_chooser, *r); delete r; }
+        return 0;
+    }
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDM_LR_EXIT: PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
@@ -2872,10 +3212,12 @@ LRESULT CALLBACK messageWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+const wchar_t* const kChooserClass = L"LightningRodChooser";
+
 bool isMessageWindow(HWND top)
 {
     wchar_t cls[64];
-    return top && GetClassNameW(top, cls, 64) && wcscmp(cls, kMessageClass) == 0;
+    return top && GetClassNameW(top, cls, 64) && (wcscmp(cls, kMessageClass) == 0 || wcscmp(cls, kChooserClass) == 0);
 }
 
 // Opens the window of a MESSAGE on the window thread; sm belongs to the window from here on.
@@ -2920,6 +3262,182 @@ void openMessageWindow(ShownMessage* sm)
     ShowWindow(sm->window, SW_SHOWNORMAL);
     bringToFront(sm->window);
     SetFocus(sm->okButton);
+}
+
+// ---- host chooser window ---------------------------------------------------
+// Opened by WM_SHOW_CHOOSER when more than one Thunderhead answered: the hosts
+// in a list (name, address, port, why it ranks where it does), the marked
+// default, a countdown of the agent's kChooserTimeoutSec and Connect. Enter
+// or a double click connects to the selected host, Escape, Close and the
+// timeout leave the choice to the agent (its default). Hosts answering while
+// the window is open are appended (WM_CHOOSER_ADD). The struct goes back to
+// the agent thread when done is set, after the window is gone.
+const UINT_PTR kChooserTimer = 1;
+const int kChooserConnect = 1;
+
+void chooserAddRow(HostChooser* hc, const ChooserRow& r)
+{
+    int i = (int)SendMessageW(hc->list, LVM_GETITEMCOUNT, 0, 0);
+    std::wstring cols[4] = { widen(r.host), widen(r.ip), widen(format("%d", r.port)), widen(r.why) };
+    LVITEMW it;
+    memset(&it, 0, sizeof(it));
+    it.mask = LVIF_TEXT;
+    it.iItem = i;
+    it.pszText = (LPWSTR)cols[0].c_str();
+    SendMessageW(hc->list, LVM_INSERTITEMW, 0, (LPARAM)&it);
+    for (int c = 1; c < 4; ++c) {
+        memset(&it, 0, sizeof(it));
+        it.iSubItem = c;
+        it.pszText = (LPWSTR)cols[c].c_str();
+        SendMessageW(hc->list, LVM_SETITEMTEXTW, (WPARAM)i, (LPARAM)&it);
+    }
+}
+
+void layoutChooser(HostChooser* hc)
+{
+    RECT rc;
+    GetClientRect(hc->window, &rc);
+    int w = rc.right, h = rc.bottom, margin = 14, bh = 28, bw = 96, th = 40;
+    MoveWindow(hc->text, margin, margin, w - 2 * margin, th, TRUE);
+    MoveWindow(hc->list, margin, margin + th + 6, w - 2 * margin, h - 3 * margin - bh - th - 6, TRUE);
+    MoveWindow(hc->countdown, margin, h - margin - bh + 6, w - 3 * margin - bw, bh - 6, TRUE);
+    MoveWindow(hc->connectButton, w - margin - bw, h - margin - bh, bw, bh, TRUE);
+}
+
+void refreshChooserCountdown(HostChooser* hc)
+{
+    long long left = hc->timeoutSec - (long long)((tickMs() - hc->startMs) / 1000);
+    if (left < 0) left = 0;
+    const ChooserRow& d = hc->rows[(size_t)hc->defaultIndex];
+    SetWindowTextW(hc->countdown, (widen(format("Without a choice, %s (%s) is connected to in %lld s", d.host.c_str(), d.ip.c_str(), left))).c_str());
+}
+
+// Ends the chooser with the answer; the agent thread owns hc from the moment done is set.
+void finishChooser(HostChooser* hc, int chosen)
+{
+    HWND w = hc->window;
+    KillTimer(w, kChooserTimer);
+    SetWindowLongPtrW(w, GWLP_USERDATA, 0);
+    g_chooser = NULL;
+    hc->chosen = chosen;
+    DestroyWindow(w);
+    if (hc->font) DeleteObject(hc->font);
+    InterlockedExchange(&hc->done, 1);
+}
+
+// The agent dropped the gathered hosts: the window closes and hc is freed here.
+void abandonChooserWindow()
+{
+    HostChooser* hc = g_chooser;
+    if (!hc) return;
+    HWND w = hc->window;
+    KillTimer(w, kChooserTimer);
+    SetWindowLongPtrW(w, GWLP_USERDATA, 0);
+    g_chooser = NULL;
+    DestroyWindow(w);
+    if (hc->font) DeleteObject(hc->font);
+    delete hc;
+}
+
+int chooserSelection(HostChooser* hc)
+{
+    return (int)SendMessageW(hc->list, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
+}
+
+LRESULT CALLBACK chooserWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    HostChooser* hc = (HostChooser*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    switch (msg) {
+    case WM_SIZE: if (hc) layoutChooser(hc); return 0;
+    case WM_CTLCOLORSTATIC: SetBkMode((HDC)wp, TRANSPARENT); return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case DM_GETDEFID: return MAKELONG(kChooserConnect, DC_HASDEFID);   // Enter connects, through IsDialogMessage
+    case WM_COMMAND:
+        if (hc && LOWORD(wp) == kChooserConnect) { finishChooser(hc, chooserSelection(hc)); return 0; }
+        if (hc && LOWORD(wp) == IDCANCEL) { finishChooser(hc, -1); return 0; }   // Escape
+        return 0;
+    case WM_NOTIFY:
+        if (hc && ((NMHDR*)lp)->hwndFrom == hc->list && ((NMHDR*)lp)->code == NM_DBLCLK) {
+            int sel = ((NMITEMACTIVATE*)lp)->iItem;
+            if (sel >= 0) finishChooser(hc, sel);
+            return 0;
+        }
+        return 0;
+    case WM_TIMER:
+        if (hc && wp == kChooserTimer) {
+            refreshChooserCountdown(hc);
+            if (tickMs() - hc->startMs >= (unsigned long long)hc->timeoutSec * 1000) finishChooser(hc, -1);
+        }
+        return 0;
+    case WM_CLOSE: if (hc) finishChooser(hc, -1); else DestroyWindow(hwnd); return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void openChooser(HostChooser* hc)
+{
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    if (g_chooser) abandonChooserWindow();   // one at a time; the agent has forgotten any earlier one
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = chooserWndProc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_LR_APP));
+        wc.lpszClassName = kChooserClass;
+        registered = RegisterClassW(&wc) != 0;
+    }
+    if (hc->rows.empty()) { hc->chosen = -1; InterlockedExchange(&hc->done, 1); return; }
+    if (hc->defaultIndex < 0 || hc->defaultIndex >= (int)hc->rows.size()) hc->defaultIndex = 0;
+    int w = 640, h = 320, x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    hc->startMs = tickMs();
+    hc->window = CreateWindowExW(WS_EX_APPWINDOW, kChooserClass, L"Lightning Rod: choose the Thunderhead to report to", WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, inst, NULL);
+    if (!hc->window) {
+        logLine("host chooser window could not be created: " + lastErrorText((int)GetLastError()));
+        hc->chosen = -1;
+        InterlockedExchange(&hc->done, 1);
+        return;
+    }
+    g_chooser = hc;
+    SetWindowLongPtrW(hc->window, GWLP_USERDATA, (LONG_PTR)hc);
+    hc->font = uiFont();
+    hc->text = CreateWindowExW(0, L"STATIC", L"More than one Thunderhead answered this node. Select the host to report to and press Connect; "
+                               L"the marked host is the one the preferred hosts and sub-nets of this node's Settings put first.",
+                               WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 0, 0, 0, 0, hc->window, NULL, inst, NULL);
+    hc->list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                               0, 0, 0, 0, hc->window, NULL, inst, NULL);
+    SendMessageW(hc->list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    hc->countdown = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 0, 0, 0, 0, hc->window, NULL, inst, NULL);
+    hc->connectButton = CreateWindowExW(0, L"BUTTON", L"Connect", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 0, 0, hc->window, (HMENU)(INT_PTR)kChooserConnect, inst, NULL);
+    SendMessageW(hc->text, WM_SETFONT, (WPARAM)hc->font, TRUE);
+    SendMessageW(hc->list, WM_SETFONT, (WPARAM)hc->font, TRUE);
+    SendMessageW(hc->countdown, WM_SETFONT, (WPARAM)hc->font, TRUE);
+    SendMessageW(hc->connectButton, WM_SETFONT, (WPARAM)hc->font, TRUE);
+    const wchar_t* titles[4] = { L"Thunderhead", L"Address", L"Port", L"Why it ranks here" };
+    const int widths[4] = { 140, 120, 50, 280 };
+    for (int c = 0; c < 4; ++c) {
+        LVCOLUMNW col;
+        memset(&col, 0, sizeof(col));
+        col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+        col.pszText = (LPWSTR)titles[c];
+        col.cx = widths[c];
+        col.iSubItem = c;
+        SendMessageW(hc->list, LVM_INSERTCOLUMNW, (WPARAM)c, (LPARAM)&col);
+    }
+    for (size_t i = 0; i < hc->rows.size(); ++i) chooserAddRow(hc, hc->rows[i]);
+    LVITEMW st;
+    memset(&st, 0, sizeof(st));
+    st.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    st.state = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(hc->list, LVM_SETITEMSTATE, (WPARAM)hc->defaultIndex, (LPARAM)&st);
+    layoutChooser(hc);
+    refreshChooserCountdown(hc);
+    SetTimer(hc->window, kChooserTimer, 1000, NULL);
+    ShowWindow(hc->window, SW_SHOWNORMAL);
+    bringToFront(hc->window);
+    SetFocus(hc->list);
 }
 
 bool createWindow(HINSTANCE inst, const std::string& nodeName)

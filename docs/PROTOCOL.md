@@ -32,7 +32,9 @@ mem_free_mb=2900
 
 While the agent has no TCP connection it broadcasts every 5 seconds to the
 directed broadcast address of each adapter it announces on (agents before
-0.5.5: of every adapter, and to 255.255.255.255 as well):
+0.5.5: of every adapter, and to 255.255.255.255 as well), and sends the same
+ANNOUNCE by unicast to every address of each preferred host (agents from
+0.6.2; see Preferred hosts):
 
 ```
 ANNOUNCE
@@ -94,6 +96,51 @@ When the Settings change the networks while a session is open, the agent
 sends HELLO again with the new list; when they change the preferred adapter,
 or exclude the sub-net the current host is on, the session is closed and the
 agent announces again.
+
+### Preferred hosts (agents from 0.6.2)
+
+The Settings dialog of the agent holds a list of preferred Thunderhead hosts,
+computer names or dotted IPv4 addresses, one per line, kept as `hosts=` in
+settings.txt (comma-separated, in order). Every ANNOUNCE goes to each of them
+by unicast, to every IPv4 address a name resolves to (a host with two adapters
+registers both), as well as to the broadcast addresses, so a host on a sub-net
+the broadcasts do not reach is still found; a name that does not resolve is
+logged and tried again at every network re-read (30 s). An OFFER from a
+preferred host is taken whether or not the host lies on an announced sub-net:
+an entry that is a name matches the `host=` of the OFFER or any address it
+resolved to, an entry that is an address matches the address the OFFER came
+from. A held farm.key must still be proved by the OFFER.
+
+Choosing among the hosts that answer: every acceptable OFFER is gathered for
+1.5 seconds after the first one, so that every Thunderhead answering the same
+ANNOUNCE is seen. One host is connected to at the end of that window. The
+ranking is the first preferred host before the second, any preferred host
+before a host on the preferred adapter's sub-net, that before one on another
+announced sub-net, and the earlier answer before the later. Agents before
+0.6.2 connected to the first OFFER from the preferred sub-net at once and
+held one from another sub-net for the 1.5 seconds.
+
+Several hosts open the host chooser on the node's screen: a window listing
+each Thunderhead that answered (name, address, port, why it ranks where it
+does), the best-ranked one marked, a countdown of 60 seconds and Connect.
+Enter, Connect or a double click connects to the selected host; Escape,
+Close or the countdown connects to the marked one. Hosts that answer while
+the window is open are appended. The agent keeps announcing meanwhile, and
+connects with the latest OFFER of the chosen host, so that the challenge
+token signed in its HELLO is fresh (Thunderhead's OFFER tokens live ten
+minutes). The agent's window reads "N Thunderheads answered; choose the host
+to report to" while the chooser is open. A change of the adapters or the
+network settings while gathering drops what was gathered and closes the
+chooser.
+
+`connect.txt` beside the agent, written by Thunderhead's *Add Client at
+Address* through the node's shared folder, carries `host=` lines (a name or
+address each) and a `from=` line for the log. The agent looks for the file
+every five seconds, announcing or in a session, consumes it, appends each
+host not already listed to its preferred hosts (saved in settings.txt) and
+announces to them at once; a session already open is kept, since the list
+only orders the next choice. The log reads "connect request from Thunderhead
+at UR port 42002: preferred host(s) added: 192.168.2.172".
 
 ## Session (TCP)
 
@@ -802,8 +849,11 @@ and writes `C:\LightningRod\LightningRod-YYYY-MM-DD.log`. Its sounds are in
 the file names of its own sound events as the last SOUND scheme message set
 them (see Audio). `settings.txt` beside it holds its Settings dialog
 (`relay=yes|no`, `relay_ip=`, `render_host=yes|no`, the Bryce 3D Network
-Render Host switch, and `render_bin=`, its RENDER.BIN folder, empty for the
-default), `job.txt` holds the last render job the agent was
+Render Host switch, `render_bin=`, its RENDER.BIN folder, empty for the
+default, `net_preferred=` and `net_off=`, the networks, and `hosts=`, the
+preferred Thunderhead hosts in order), `connect.txt` is a connect request
+Thunderhead's Add Client at Address left there (see Preferred hosts;
+consumed within five seconds), `job.txt` holds the last render job the agent was
 given with BRYCE (scene, output, first, last, started), `jobs\` the scenes
 Thunderhead copied for render jobs, `farm.key` is the host's key as Thunderhead
 wrote it through the share (see Authentication), and `relay\` holds the
@@ -844,6 +894,40 @@ without administrator rights on the node Windows refuses with access denied,
 which the ACK reports. On success the event log reads "SHARE create ok on
 NAME: \\NAME\name -> D:\RENDER.BIN" and Thunderhead opens the new share in
 Windows Explorer, which is also where credentials for it get typed.
+
+## Add Client at Address
+
+*Add Client at Address* (Control, LightningRod Control; from 0.6.2) adds a
+client that has not connected to this host: one that announces but takes no
+OFFER from it, or one on a sub-net the host's broadcasts do not reach. It
+needs no checked client. The dialog asks for the client's computer name or
+IPv4 address; a worker thread then opens `\\NAME\<share_name>\`, the farm's
+access challenge. A share that refuses this host's logon brings the standard
+Windows credential prompt (the one Explorer shows; "Remember my credentials"
+saves them in the Credential Manager) and one more try with what was typed;
+a share that cannot be opened for another reason, or that opens without a
+`LightningRod.exe` in it, ends in a failure dialog. With the agent found,
+farm.key is written as every readable share receives it (see
+Authentication), and `connect.txt` is written through a temporary name and a
+rename, so the agent sees a complete file or none:
+
+```
+host=192.168.2.172
+from=UR port 42002
+```
+
+`host=` is this host's address on the client's sub-net, which the agent's
+unicast ANNOUNCE reaches without a route; when this host has no adapter
+there, its computer name. The agent appends it to its preferred hosts and
+announces to it within five seconds; this host answers with an OFFER, the
+agent's HELLO follows, and the client joins the inventory as any other. The
+event log reads "Add Client: Lightning Rod 0.6.2 found at
+\\INSPIRON7000\LightningRod\; farm.key written; connect.txt written with
+host=192.168.2.172: the agent announces to this host within 5 s and its HELLO
+follows", then "Add Client: INSPIRON7000 at 192.168.2.250 connected". A
+client that has not connected within 30 seconds gets a failure dialog
+pointing at its log, which says what it did with the request and the OFFER
+(a rejected farm.key, or no OFFER received at all).
 
 ## Agent update
 

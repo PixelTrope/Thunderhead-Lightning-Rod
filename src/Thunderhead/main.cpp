@@ -50,6 +50,7 @@ const UINT WM_THEME_CHANGED = WM_APP + 5; // to every other top-level window of 
 const UINT WM_SHARE_CHECKED = WM_APP + 6; // lParam: ShareResult* from a share check thread
 const UINT WM_COPY_DONE = WM_APP + 7;     // lParam: CopyAfter* from the copy thread: the message to send once a copy job has ended
 const UINT WM_FAILURE_NOTE = WM_APP + 8;  // show the queued failure dialogs, one after another
+const UINT WM_ADD_CLIENT_DONE = WM_APP + 9;   // lParam: AddClientResult* from the Add Client thread
 const UINT_PTR kTimerId = 1;
 const UINT_PTR kNudgeTimerId = 2;   // 100 ms while a nudge SET is pending
 const UINT_PTR kFlashTimerId = 3;   // 100 ms while a row is painted in the ping color
@@ -88,6 +89,11 @@ bool commandAllowed(NodeRecord* n, const std::string& label);
 bool sendToNode(NodeRecord* n, const Message& m, const std::string& label);
 void createRemoteShare(const std::vector<NodeRecord*>& nodes);
 std::wstring shareRootOf(const NodeRecord* n);
+// Add Client at Address; defined with the share check code below.
+struct AddClientResult;
+void addClientAtAddress();
+void onAddClientDone(AddClientResult* r);
+void checkAddClientWatches(unsigned long long now);
 
 // The reply watch (sound events App Sends a Message to a Client, Client Did Not
 // Receive or Answer a Command): every message that leaves for a client plays
@@ -356,6 +362,7 @@ const CommandDef kCommands[] = {
     { IDC_CMD_RESTART_LR,      L"Restart LR",                     "RESTART", true,  GroupRod, 0 },
     { IDC_CMD_UPDATE,          L"Update LR",                      NULL,      true,  GroupRod, 0 },
     { IDC_CMD_EXIT_LR,         L"Exit LR",                        NULL,      true,  GroupRod, 0 },   // confirmed per client by exitChecked
+    { IDC_CMD_ADD_CLIENT,      L"Add Client at Address",          NULL,      true,  GroupRod, 0 },   // needs no checked client: a client that has not connected
     { IDC_CMD_CONFIGURE,       L"Configure Client",               NULL,      true,  GroupRod, 0 },
     { IDC_CMD_TOGGLE_RENDERHOST, L"Bryce 3D Net Render Host Toggle", NULL,   true,  GroupRod, IDC_CMD_CONFIGURE },
     { IDC_CMD_SET_RELAY,       L"Relay Settings",                 NULL,      true,  GroupRod, IDC_CMD_CONFIGURE },
@@ -5508,6 +5515,254 @@ void onShareChecked(ShareResult* r)
     }
 }
 
+// ---------------------------------------------------------------- Add Client at Address
+
+// A client that announces but never connects, or sits on a sub-net the host's
+// broadcasts do not reach, is added by name or address (from 0.6.2): on a
+// worker thread the client's shared folder is opened, which is the farm's
+// access challenge (a refusal of this host's logon brings the standard
+// credential prompt, then one more try), LightningRod.exe in it proves that an
+// agent lives there, farm.key is written as every readable share receives it,
+// and connect.txt is left with host= naming this host's address on the
+// client's sub-net (its name when it has no adapter there). The agent reads
+// the file within five seconds, appends the host to its preferred hosts and
+// announces to it by unicast; its HELLO follows, and the client joins the
+// inventory as any other. A client that has not connected within
+// kAddClientWaitMs gets a failure dialog pointing at its log.
+struct AddClientJob { std::wstring input; std::wstring share; std::string key, hostName; int port; bool prompted; };
+struct AddClientResult {
+    std::wstring input, dir, credDir; std::string ip, error, agentVersion, keyNote, hostWritten;
+    bool ok, credential, prompted;
+};
+struct AddClientWatch { std::string ip; std::wstring input; unsigned long long dueMs; };
+std::vector<AddClientWatch> g_addClientWatches;
+const unsigned long long kAddClientWaitMs = 30000;
+
+// This host's IPv4 adapters as address and mask in network order.
+std::vector<std::pair<unsigned long, unsigned long> > localSubnets()
+{
+    std::vector<std::pair<unsigned long, unsigned long> > out;
+    ULONG size = 0;
+    if (GetAdaptersInfo(NULL, &size) != ERROR_BUFFER_OVERFLOW || size == 0) return out;
+    std::vector<char> buf(size);
+    IP_ADAPTER_INFO* info = (IP_ADAPTER_INFO*)&buf[0];
+    if (GetAdaptersInfo(info, &size) != NO_ERROR) return out;
+    for (IP_ADAPTER_INFO* a = info; a; a = a->Next)
+        for (IP_ADDR_STRING* ip = &a->IpAddressList; ip; ip = ip->Next) {
+            unsigned long n = inet_addr(ip->IpAddress.String), m = inet_addr(ip->IpMask.String);
+            if (n == INADDR_NONE || n == 0 || m == INADDR_NONE) continue;
+            out.push_back(std::make_pair(n, m));
+        }
+    return out;
+}
+
+DWORD WINAPI addClientThread(LPVOID p)
+{
+    AddClientJob* job = (AddClientJob*)p;
+    AddClientResult* res = new AddClientResult();
+    res->input = job->input;
+    res->ok = false;
+    res->credential = false;
+    res->prompted = job->prompted;
+    std::string input = narrow(job->input);
+    // The address, for the sub-net choice and the watch for its HELLO.
+    if (validIpText(input)) res->ip = input;
+    else {
+        addrinfo hints, *ai = NULL;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        if (getaddrinfo(input.c_str(), NULL, &hints, &ai) == 0 && ai) {
+            for (addrinfo* a = ai; a && res->ip.empty(); a = a->ai_next)
+                if (a->ai_family == AF_INET && a->ai_addr) res->ip = tlr::ipText(*(const sockaddr_in*)a->ai_addr);
+            freeaddrinfo(ai);
+        }
+        if (res->ip.empty()) {
+            res->error = input + " does not resolve to an IPv4 address from this host";
+            if (!PostMessageW(g_main, WM_ADD_CLIENT_DONE, 0, (LPARAM)res)) delete res;
+            delete job;
+            return 0;
+        }
+    }
+    std::wstring dir = L"\\\\" + job->input + L"\\" + job->share + L"\\";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        int err = (int)GetLastError();
+        res->error = narrow(dir) + ": " + lastErrorText(err);
+        if (isCredentialError(err)) { res->credential = true; res->credDir = dir; }
+        if (!PostMessageW(g_main, WM_ADD_CLIENT_DONE, 0, (LPARAM)res)) delete res;
+        delete job;
+        return 0;
+    }
+    FindClose(h);
+    res->dir = dir;
+    std::wstring agent = dir + L"LightningRod.exe";
+    if (GetFileAttributesW(agent.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        res->error = narrow(dir) + " opened but holds no LightningRod.exe: no agent lives in that shared folder";
+        if (!PostMessageW(g_main, WM_ADD_CLIENT_DONE, 0, (LPARAM)res)) delete res;
+        delete job;
+        return 0;
+    }
+    res->agentVersion = fileVersion(agent);
+    bool keyWritten = false;
+    std::string keyNote = copyKeyTo(dir, job->key, keyWritten);
+    res->keyNote = keyWritten ? "farm.key written" : keyNote.empty() ? "farm.key already there" : keyNote.substr(2);
+    // The host entry the agent gets: this host's address on the client's sub-net,
+    // which its unicast ANNOUNCE reaches without a route; the name when none is.
+    unsigned long clientN = inet_addr(res->ip.c_str());
+    std::vector<std::pair<unsigned long, unsigned long> > subnets = localSubnets();
+    for (size_t i = 0; i < subnets.size() && res->hostWritten.empty(); ++i)
+        if (subnets[i].second && (subnets[i].first & subnets[i].second) == (clientN & subnets[i].second)) res->hostWritten = tlr::ipText(subnets[i].first);
+    if (res->hostWritten.empty()) res->hostWritten = job->hostName;
+    std::string text = "host=" + res->hostWritten + "\r\nfrom=" + job->hostName + " port " + format("%d", job->port) + "\r\n";
+    std::wstring file = dir + L"connect.txt", tmp = dir + L"connect.tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD written = 0;
+    bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, text.data(), (DWORD)text.size(), &written, NULL) && written == text.size();
+    int err = ok ? 0 : (int)GetLastError();
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (ok && !MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) { ok = false; err = (int)GetLastError(); }   // the agent sees a complete file or none
+    if (!ok) {
+        DeleteFileW(tmp.c_str());
+        res->error = "connect.txt could not be written to " + narrow(dir) + ": " + lastErrorText(err);
+        if (isCredentialError(err)) { res->credential = true; res->credDir = dir; }
+    } else res->ok = true;
+    if (!PostMessageW(g_main, WM_ADD_CLIENT_DONE, 0, (LPARAM)res)) delete res;
+    delete job;
+    return 0;
+}
+
+void startAddClient(const std::wstring& input, bool prompted)
+{
+    AddClientJob* job = new AddClientJob();
+    job->input = input;
+    job->share = widen(g_store->settings.shareName);
+    job->key = g_farmKey;
+    job->hostName = hostName();
+    job->port = g_server ? (int)g_server->tcpPort() : g_store->settings.tcpPort;
+    job->prompted = prompted;
+    HANDLE t = CreateThread(NULL, 0, addClientThread, job, 0, NULL);
+    if (!t) { delete job; logEvent("Add Client: could not start a thread"); return; }
+    CloseHandle(t);
+    logEvent("Add Client: looking for a Lightning Rod at " + narrow(input) + " through \\\\" + narrow(input) + "\\" + g_store->settings.shareName + "\\");
+}
+
+void addClientFailed(const std::wstring& input, const std::string& result, const std::string& fix)
+{
+    FailureNote f;
+    f.client = input;
+    f.attempted = L"Add Client at Address";
+    f.result = widen(result);
+    f.fix = widen(fix);
+    g_failureNotes.push_back(f);
+    if (g_main) PostMessageW(g_main, WM_FAILURE_NOTE, 0, 0);
+}
+
+void onAddClientDone(AddClientResult* r)
+{
+    std::string input = narrow(r->input);
+    if (!r->ok) {
+        if (r->credential && !r->prompted) {
+            // The access challenge: the share refused this host's logon, so the
+            // standard credential prompt follows, and the job runs once more with
+            // what was typed.
+            logEvent("Add Client: " + narrow(r->credDir) + " refused the credentials Windows offered; asking for them");
+            DWORD e = promptShareCredentials(g_main, r->credDir);
+            if (e == NO_ERROR) { startAddClient(r->input, true); return; }
+            std::string why = e == ERROR_CANCELLED ? std::string("the credential prompt was cancelled") : lastErrorText((int)e);
+            logEvent("Add Client: " + input + ": " + why);
+            addClientFailed(r->input, r->error + "; " + why, "Run Add Client at Address again and enter the client's file sharing account and password at the prompt.");
+            return;
+        }
+        logEvent("Add Client: " + input + ": " + r->error);
+        addClientFailed(r->input, r->error,
+                        r->credential ? "The account entered is refused by the client. Check the account and password on the client, and that it may log on over the network."
+                                      : "Check that the client is on, that its agent folder is shared under the share name of Thunderhead's Settings, "
+                                        "and that the name or address is right.");
+        return;
+    }
+    logEvent(format("Add Client: Lightning Rod %s found at %s; %s; connect.txt written with host=%s: the agent announces to this host within 5 s and its HELLO follows",
+                    r->agentVersion.empty() ? "(version unknown)" : r->agentVersion.c_str(), narrow(r->dir).c_str(), r->keyNote.c_str(), r->hostWritten.c_str()));
+    if (!r->agentVersion.empty() && compareVersions(r->agentVersion, "0.6.2") < 0)
+        logEvent(format("Add Client: agent %s is older than 0.6.2 and ignores connect.txt; the farm.key written is re-read by it when it next rejects an OFFER, "
+                        "which is enough when the key was the reason; a sub-net it does not announce on needs the agent updated (copy LightningRod.exe 0.6.2 to its folder)",
+                        r->agentVersion.c_str()));
+    updateStatusBar((L"|  Add Client: agent found at " + r->dir + L", asked to connect").c_str());
+    AddClientWatch w;
+    w.ip = r->ip;
+    w.input = r->input;
+    w.dueMs = tickMs() + kAddClientWaitMs;
+    g_addClientWatches.push_back(w);
+}
+
+// From onTimer: a client added that has not connected in time.
+void checkAddClientWatches(unsigned long long now)
+{
+    for (size_t i = 0; i < g_addClientWatches.size();) {
+        AddClientWatch& w = g_addClientWatches[i];
+        NodeRecord* n = nodeAtIp(w.ip);
+        if (n && n->online) {
+            logEvent("Add Client: " + n->name + " at " + w.ip + " connected");
+            g_addClientWatches.erase(g_addClientWatches.begin() + (long)i);
+            continue;
+        }
+        if (now < w.dueMs) { ++i; continue; }
+        std::string result = format("the agent at %s has not connected within %u s", w.ip.c_str(), (unsigned)(kAddClientWaitMs / 1000));
+        logEvent("Add Client: " + narrow(w.input) + ": " + result);
+        addClientFailed(w.input, result,
+                        "Its log, LightningRod-<date>.log in its shared folder, says what it did with the connect request and with this host's OFFER: "
+                        "an OFFER rejected for its farm.key means the agent read a key that is not this host's (the key was just written; the agent re-reads it on the next rejection), "
+                        "no OFFER at all means UDP 42001 from the client does not reach this host or the answer does not reach the client (a firewall between them).");
+        g_addClientWatches.erase(g_addClientWatches.begin() + (long)i);
+    }
+}
+
+INT_PTR CALLBACK addClientDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (INT_PTR r = themeDialogMessage(dlg, msg, wp, lp)) return r;
+    static std::wstring* out = NULL;
+    switch (msg) {
+    case WM_INITDIALOG:
+        out = (std::wstring*)lp;
+        SetDlgItemTextW(dlg, IDC_ADD_INFO,
+                        L"Seeks a Lightning Rod that has not connected to this host, by the client's name or IPv4 address: its shared folder is opened "
+                        L"(the farm's access challenge), farm.key is written to it, and a connect request is left there that makes the agent announce to this host directly. "
+                        L"The client then joins the inventory with its HELLO, within about ten seconds.");
+        SetDlgItemTextW(dlg, IDC_ADD_HOST, out->c_str());
+        SendDlgItemMessageW(dlg, IDC_ADD_HOST, EM_LIMITTEXT, 253, 0);
+        SendDlgItemMessageW(dlg, IDC_ADD_HOST, EM_SETSEL, 0, -1);
+        SetFocus(GetDlgItem(dlg, IDC_ADD_HOST));
+        return FALSE;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK) {
+            wchar_t buf[300];
+            GetDlgItemTextW(dlg, IDC_ADD_HOST, buf, 300);
+            std::wstring v = trim(std::wstring(buf));
+            std::string n = narrow(v);
+            if (!validRelayTargetText(n) && !validIpText(n)) {
+                MessageBoxW(dlg, L"Enter the client's computer name, for example INSPIRON7000, or its IPv4 address as four numbers, for example 192.168.2.250.",
+                            L"Add Client at Address", MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
+            *out = v;
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wp) == IDCANCEL) { EndDialog(dlg, IDCANCEL); return TRUE; }
+        break;
+    }
+    return FALSE;
+}
+
+void addClientAtAddress()
+{
+    static std::wstring last;
+    std::wstring input = last;
+    if (DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_ADDCLIENT), g_main, addClientDlgProc, (LPARAM)&input) != IDOK) return;
+    last = input;
+    startAddClient(input, false);
+}
+
 // The relay's answer to RELAY op=probe stands in for the share check of the
 // SMB1 node it relays to.
 void relayProbeResult(NodeRecord* target, NodeRecord* relay, bool ok, const std::string& error)
@@ -5896,6 +6151,7 @@ void onNet(NetEvent* e)
 void onTimer()
 {
     unsigned long long now = tickMs();
+    checkAddClientWatches(now);
     unsigned long long limit = (unsigned long long)g_store->settings.intervalSec * kMissedReportsOffline * 1000 +
                                (unsigned long long)kOfflineGraceSec * 1000;
     std::vector<NodeRecord*>& nodes = g_store->nodes();
@@ -6688,6 +6944,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_CMD_SOUND: openPlaySound(); return 0;
         case IDC_CMD_REMOVE_OFFLINE: removeCheckedOffline(); return 0;
         case IDC_CMD_SET_RELAY: setRelayAddress(); return 0;
+        case IDC_CMD_ADD_CLIENT: addClientAtAddress(); return 0;
         case IDC_CMD_TOGGLE_RENDERHOST: toggleRenderHost(); return 0;
         case IDC_CMD_RENDER_JOB: renderJob(); return 0;
         case IDC_CMD_BRYCE_START: bryceOnHosts("start"); return 0;
@@ -6713,6 +6970,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_FAILURE_NOTE: showFailureNotes(); return 0;
     case WM_UPDATE_DONE: { UpdateResult* r = (UpdateResult*)lp; onUpdateDone(r); delete r; return 0; }
     case WM_SHARE_CHECKED: { ShareResult* r = (ShareResult*)lp; onShareChecked(r); delete r; return 0; }
+    case WM_ADD_CLIENT_DONE: { AddClientResult* r = (AddClientResult*)lp; onAddClientDone(r); delete r; return 0; }
     case WM_COPY_DONE: { CopyAfter* r = (CopyAfter*)lp; onCopyDone(r); delete r; return 0; }
     case WM_NOTIFY: {
         NMHDR* hdr = (NMHDR*)lp;
