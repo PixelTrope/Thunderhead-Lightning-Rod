@@ -1302,11 +1302,12 @@ private:
         std::string err;
         std::wstring running = runningLightningPath();   // the same copy is started again, whatever its generation
         LightningInstall li;
+        bool already = false;
         if (findLightningPid() == 0) {
             logLine("Lightning is not running; nothing to restart for the new address");
         } else if (!stopLightning(err)) {
             logLine("Lightning restart for the new address: stop failed: " + err);
-        } else if (running.empty() ? !startLightning(3, li, err) : !startLightningAt(running, err)) {
+        } else if (running.empty() ? !startLightning(3, li, already, err) : !startLightningAt(running, err)) {
             logLine("Lightning restart for the new address: start failed: " + err);
         } else {
             logLine("Lightning restarted so that it binds the new address");
@@ -2188,16 +2189,19 @@ private:
         } else if (m.verb == "START" || m.verb == "STOP") {
             // START gen=3|2|1 (3 when absent) starts the installed Lightning of that
             // generation, found as docs/PROTOCOL.md describes under Lightning lookup;
-            // the ACK carries what was found even when the start fails.
+            // the ACK carries what was found even when the start fails. A Lightning
+            // already running is a success: ok=yes with running=yes (agents from 0.6.3).
             std::string err;
             LightningInstall li;
             int gen = m.getInt("gen", 3);
-            bool ok = m.verb == "START" ? startLightning(gen, li, err) : stopLightning(err);
+            bool already = false;
+            bool ok = m.verb == "START" ? startLightning(gen, li, already, err) : stopLightning(err);
             if (m.verb == "START") {
                 std::string where = li.path.empty() ? std::string()
                     : format(" [%s, version %s, found through %s]", narrow(li.path).c_str(),
                              li.version.empty() ? "unknown" : li.version.c_str(), li.found.c_str());
-                logLine(format("START %s: %s%s%s%s", lightningLabel(gen), ok ? "ok" : "failed", err.empty() ? "" : " ", err.c_str(), where.c_str()));
+                logLine(format("START %s: %s%s%s%s%s", lightningLabel(gen), ok ? "ok" : "failed", already ? ", already running" : "",
+                               err.empty() ? "" : " ", err.c_str(), where.c_str()));
             } else {
                 logLine(format("STOP Lightning: %s%s%s", ok ? "ok" : "failed", err.empty() ? "" : " ", err.c_str()));
             }
@@ -2210,6 +2214,7 @@ private:
                 ack.set("path", narrow(li.path));
                 ack.set("version", li.version);
                 ack.set("found", li.found);
+                ack.set("running", boolText(already));
             }
             sendMessage(ack);
             sendReport();

@@ -5982,7 +5982,16 @@ void onNet(NetEvent* e)
         } else if (cmd == "START" && e->msg.has("gen")) {
             std::string ver = e->msg.get("version"), path = e->msg.get("path");
             std::string what = "Lightning " + e->msg.get("gen") + (ver.empty() ? "" : " " + ver) + (path.empty() ? "" : " at " + path);
-            if (ok) text = format("START ok on %s: %s, found through %s", n->name.c_str(), what.c_str(), e->msg.get("found").c_str());
+            // A Lightning already running is the state asked for, not a failure: agents
+            // from 0.6.3 answer ok=yes running=yes; older ones ok=no with "already
+            // running (file)" in error=, read the same way. Neither raises the dialog.
+            std::string error = e->msg.get("error");
+            bool already = parseBool(e->msg.get("running")) || (!ok && error.compare(0, 15, "already running") == 0);
+            if (already) {
+                ok = true;
+                text = format("START ok on %s: %s already running%s", n->name.c_str(), what.c_str(),
+                              e->msg.get("running").empty() ? error.substr(15).c_str() : "");
+            } else if (ok) text = format("START ok on %s: %s, found through %s", n->name.c_str(), what.c_str(), e->msg.get("found").c_str());
             else text = format("START failed on %s: %s%s", n->name.c_str(), e->msg.get("error").c_str(),
                                path.empty() ? "" : (" (" + what + ", found through " + e->msg.get("found") + ")").c_str());
         } else if (cmd == "TEAMVIEWER") {

@@ -24,8 +24,10 @@ const char* lightningLabel(int gen);
 // generation.
 bool findLightning(int gen, LightningInstall& out, std::string& error);
 // Finds and starts the installed Lightning of one generation. inst receives
-// what was found even when the start fails, as when Lightning already runs.
-bool startLightning(int gen, LightningInstall& inst, std::string& error);
+// what was found even when the start fails. A Lightning already running is
+// the state the command asks for, not a failure: true with alreadyRunning set
+// and the running file in inst.path, and nothing is started.
+bool startLightning(int gen, LightningInstall& inst, bool& alreadyRunning, std::string& error);
 // Starts the given Lightning.exe from its own folder.
 bool startLightningAt(const std::wstring& path, std::string& error);
 // Full path of the running Lightning.exe; empty when none runs.

@@ -296,14 +296,25 @@ std::wstring runningLightningPath()
     return out;
 }
 
-bool startLightning(int gen, LightningInstall& inst, std::string& error)
+bool startLightning(int gen, LightningInstall& inst, bool& alreadyRunning, std::string& error)
 {
-    if (!findLightning(gen, inst, error)) return false;
+    alreadyRunning = false;
     if (findLightningPid() != 0) {
+        // Already running: the wanted state. The lookup still fills version and
+        // source for the ACK when it knows the file; the running file wins.
+        alreadyRunning = true;
+        std::string ignored;
+        findLightning(gen, inst, ignored);
         std::wstring running = runningLightningPath();
-        error = "already running" + (running.empty() ? std::string() : " (" + narrow(running) + ")");
-        return false;
+        if (!running.empty() && _wcsicmp(running.c_str(), inst.path.c_str()) != 0) {
+            inst.path = running;
+            inst.version.clear();
+            inst.found = "the running process";
+        }
+        error.clear();
+        return true;
     }
+    if (!findLightning(gen, inst, error)) return false;
     return startLightningAt(inst.path, error);
 }
 

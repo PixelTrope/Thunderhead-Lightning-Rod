@@ -316,7 +316,7 @@ Thunderhead may send at any time:
 | Verb  | Fields        | Agent action                                           |
 |-------|---------------|--------------------------------------------------------|
 | SET   | interval, phase | change the report interval; `phase=` is the delay in ms before the next report, after which reports follow at the interval (agents from 0.3.2; the full interval when absent) |
-| START | gen           | start the installed Lightning of generation `gen`: 3 = Bryce 7 and 7 Pro, 2 = Bryce 6.x, 1 = Bryce 5.x (3 when absent, as agents before 0.2.19 take it); reply ACK with `gen=`, `path=`, `version=` and `found=` (see Lightning lookup) |
+| START | gen           | start the installed Lightning of generation `gen`: 3 = Bryce 7 and 7 Pro, 2 = Bryce 6.x, 1 = Bryce 5.x (3 when absent, as agents before 0.2.19 take it); reply ACK with `gen=`, `path=`, `version=` and `found=` (see Lightning lookup); a Lightning already running is a success, `ok=yes` with `running=yes` and the running file in `path=` (agents from 0.6.3; before that `ok=no` with `error=already running (file)`, which Thunderhead from 0.6.3 reads as the same success) |
 | STOP  |               | terminate Lightning.exe                                |
 | PING  |               | agents from 0.4.0: send HELLO again, then a REPORT with every value, and restart the report timer; 0.2.11 to 0.3.6: the REPORT alone; older: reply PONG |
 | EXIT  |               | reply ACK, then end the agent process                  |
@@ -1354,7 +1354,9 @@ credentials (Open Client's Shared Folder and the credential prompt), a share
 path not found (Private network, File and Printer Sharing), no ACK (Lightning
 Rod not running), a connection gone or a node offline (send again when its row
 shows Online), an agent older than the command needs (Update Lightning Rod),
-and a Lightning not installed. The points covered are the ACK that answers
+and a Lightning not installed. A Lightning already running when *Run
+Lightning* is sent is not a failure and raises no dialog (0.6.3, see Lightning
+lookup). The points covered are the ACK that answers
 `ok=no`, the gate's refusal, the reply watch (no ACK within 15 s, or the node
 offline first), a send whose connection is gone, a PING without answer, a
 checked client that is offline or whose agent is too old for the command, and
@@ -1551,11 +1553,16 @@ line in the event log.
 
 The ACK carries `gen=`, `path=` (the file), `version=` and `found=` (the
 source, such as `registry HKLM\SOFTWARE\WOW6432Node\DAZ 3D\Bryce Lightning 7.0\Location`
-or `Start menu shortcut Bryce Lightning 7.0.lnk (all users)`), also when the
-start fails because Lightning is already running, in which case `error=`
-names the running file. The event log reads "START ok on NAME: Lightning 3
-7.1.0.109 at C:\...\Lightning.exe, found through ..." or "START failed on
-NAME: ...". When the agent restarts Lightning after acquiring a late address
+or `Start menu shortcut Bryce Lightning 7.0.lnk (all users)`). A Lightning
+already running when START arrives is the state the command asks for, so it is
+answered as a success: agents from 0.6.3 reply `ok=yes` with `running=yes`,
+`path=` naming the running file (`found=the running process` with no
+`version=` when it is not the installed one the lookup named), and nothing is
+started; agents before 0.6.3 reply `ok=no` with `error=already running (file)`,
+which Thunderhead from 0.6.3 reads as the same success. The event log reads
+"START ok on NAME: Lightning 3 7.1.0.109 at C:\...\Lightning.exe, found
+through ...", "START ok on NAME: Lightning 3 ... already running" or "START
+failed on NAME: ...". When the agent restarts Lightning after acquiring a late address
 (see Agent start-up), it restarts the copy that was running, whatever its
 generation. The same lookup runs once at the agent's start and fills
 `lightning3_path`, `lightning3_version`, `lightning2_path` and
