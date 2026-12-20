@@ -25,6 +25,7 @@
 #include <commctrl.h>
 #include <iphlpapi.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <lm.h>
 #include <objbase.h>
 #include <cstring>
@@ -2705,6 +2706,137 @@ DWORD WINAPI agentThread(LPVOID)
 // ---------------------------------------------------------------- window
 
 HWND g_hostText = NULL, g_timeText = NULL, g_reportText = NULL, g_list = NULL;
+
+// ---- command bar ---------------------------------------------------------
+// The buttons above the Item/Value table, in the style of Thunderhead's
+// command pane: one coloured band per group and owner-drawn buttons of the
+// group's face colour, laid out in rows of equal width. Each button carries
+// the id of its menu item (Control > LightningRod Control), so the menu and
+// the button reach the same WM_COMMAND case.
+HFONT uiFont();
+
+struct LrCommandGroup { const wchar_t* name; COLORREF band; COLORREF face; };
+struct LrCommandDef { int id; const wchar_t* label; int group; };
+
+const LrCommandGroup kLrGroups[] = {
+    { L"LightningRod Control", RGB(242, 216, 160), RGB(234, 196, 116) },   // Thunderhead's colours for the same group
+};
+const LrCommandDef kLrCommands[] = {
+    { IDM_LR_VIEW_LOG, L"View Local Log", 0 },
+    { IDM_LR_SETTINGS, L"Settings",       0 },
+};
+const int kLrGroupCount = sizeof(kLrGroups) / sizeof(kLrGroups[0]);
+const int kLrCommandCount = sizeof(kLrCommands) / sizeof(kLrCommands[0]);
+const int kCmdBandPad = 4, kCmdGap = 4, kCmdGroupGap = 4, kCmdMinWidth = 160, kCmdHeight = 26;
+
+struct LrCommandLayout { RECT buttons[kLrCommandCount]; RECT bands[kLrGroupCount]; int height; };
+LrCommandLayout g_commandLayout;   // the last layout, for painting the bands
+
+LrCommandLayout commandLayout(int left, int top, int width)
+{
+    LrCommandLayout out;
+    int cols = (width - 2 * kCmdBandPad + kCmdGap) / (kCmdMinWidth + kCmdGap);
+    if (cols < 1) cols = 1;
+    int x0 = left + kCmdBandPad;
+    int bw = (width - 2 * kCmdBandPad - (cols - 1) * kCmdGap) / cols;
+    if (bw < kCmdMinWidth) bw = kCmdMinWidth;
+    int y = top + kCmdBandPad;
+    for (int g = 0; g < kLrGroupCount; ++g) {
+        int n = 0;
+        RECT band = { left, y - kCmdBandPad, left + width, 0 };
+        for (int i = 0; i < kLrCommandCount; ++i) {
+            if (kLrCommands[i].group != g) continue;
+            RECT r = { x0 + (n % cols) * (bw + kCmdGap), y + (n / cols) * (kCmdHeight + kCmdGap), 0, 0 };
+            r.right = r.left + bw;
+            r.bottom = r.top + kCmdHeight;
+            out.buttons[i] = r;
+            ++n;
+        }
+        int rows = (n + cols - 1) / cols;
+        y += rows * (kCmdHeight + kCmdGap) - kCmdGap;
+        band.bottom = y + kCmdBandPad;
+        out.bands[g] = band;
+        y = band.bottom + kCmdGroupGap + kCmdBandPad;
+    }
+    out.height = out.bands[kLrGroupCount - 1].bottom - top;
+    return out;
+}
+
+const LrCommandDef* commandDef(int id)
+{
+    for (int i = 0; i < kLrCommandCount; ++i) if (kLrCommands[i].id == id) return &kLrCommands[i];
+    return NULL;
+}
+
+// pct parts of a to 100 - pct parts of b
+COLORREF mixColor(COLORREF a, COLORREF b, int pct)
+{
+    return RGB((GetRValue(a) * pct + GetRValue(b) * (100 - pct)) / 100,
+               (GetGValue(a) * pct + GetGValue(b) * (100 - pct)) / 100,
+               (GetBValue(a) * pct + GetBValue(b) * (100 - pct)) / 100);
+}
+
+// The bands behind the button groups (the main window's WM_PAINT).
+void paintCommandBands(HDC dc)
+{
+    for (int g = 0; g < kLrGroupCount; ++g) {
+        HBRUSH b = CreateSolidBrush(kLrGroups[g].band);
+        FillRect(dc, &g_commandLayout.bands[g], b);
+        DeleteObject(b);
+    }
+}
+
+bool drawCommandButton(const DRAWITEMSTRUCT* di)
+{
+    const LrCommandDef* def = commandDef((int)di->CtlID);
+    if (!def) return false;
+    const LrCommandGroup& g = kLrGroups[def->group];
+    bool disabled = (di->itemState & ODS_DISABLED) != 0, pressed = (di->itemState & ODS_SELECTED) != 0;
+    COLORREF towards = RGB(0, 0, 0);
+    COLORREF face = disabled ? mixColor(g.face, g.band, 35) : pressed ? mixColor(g.face, towards, 86) : g.face;
+    COLORREF edge = mixColor(g.face, towards, disabled ? 80 : 62);
+    RECT rc = di->rcItem;
+    HBRUSH b = CreateSolidBrush(face);
+    FillRect(di->hDC, &rc, b);
+    DeleteObject(b);
+    b = CreateSolidBrush(edge);
+    FrameRect(di->hDC, &rc, b);
+    DeleteObject(b);
+    wchar_t text[128];
+    GetWindowTextW(di->hwndItem, text, 128);
+    HGDIOBJ oldFont = SelectObject(di->hDC, uiFont());
+    SetBkMode(di->hDC, TRANSPARENT);
+    SetTextColor(di->hDC, GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+    RECT tr = rc;
+    if (pressed) OffsetRect(&tr, 1, 1);
+    DrawTextW(di->hDC, text, -1, &tr, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(di->hDC, oldFont);
+    if (di->itemState & ODS_FOCUS) {
+        RECT fr = rc;
+        InflateRect(&fr, -3, -3);
+        DrawFocusRect(di->hDC, &fr);
+    }
+    return true;
+}
+
+// View Local Log: this agent's log of the day, LightningRod-YYYY-MM-DD.log
+// beside the executable, opened in the program registered for .log files
+// (Notepad when none is).
+void viewLocalLog(HWND owner)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t name[64];
+    _snwprintf(name, 63, L"\\LightningRod-%04d-%02d-%02d.log", st.wYear, st.wMonth, st.wDay);
+    name[63] = L'\0';
+    std::wstring path = exeDirectory() + name;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        MessageBoxW(owner, (L"There is no log for today yet: " + path).c_str(), L"Lightning Rod", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if ((INT_PTR)ShellExecuteW(owner, L"open", path.c_str(), NULL, NULL, SW_SHOWNORMAL) <= 32)
+        ShellExecuteW(owner, L"open", L"notepad.exe", (L"\"" + path + L"\"").c_str(), NULL, SW_SHOWNORMAL);
+}
 SYSTEMTIME g_started;
 unsigned long long g_startedMs = 0;
 
@@ -2857,6 +2989,13 @@ void layout(HWND hwnd)
     MoveWindow(g_hostText, margin, y, rc.right - 2 * margin, line, TRUE);   y += line + 2;
     MoveWindow(g_timeText, margin, y, rc.right - 2 * margin, line, TRUE);   y += line + 2;
     MoveWindow(g_reportText, margin, y, rc.right - 2 * margin, line, TRUE); y += line + 6;
+    g_commandLayout = commandLayout(margin, y, rc.right - 2 * margin);
+    for (int i = 0; i < kLrCommandCount; ++i) {
+        const RECT& r = g_commandLayout.buttons[i];
+        MoveWindow(GetDlgItem(hwnd, kLrCommands[i].id), r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
+    }
+    y += g_commandLayout.height + 6;
+    InvalidateRect(hwnd, NULL, TRUE);
     MoveWindow(g_list, margin, y, rc.right - 2 * margin, rc.bottom - y - margin, TRUE);
     int valueWidth = rc.right - 2 * margin - 150 - GetSystemMetrics(SM_CXVSCROLL);
     if (valueWidth < 100) valueWidth = 100;
@@ -3101,6 +3240,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_SIZE: layout(hwnd); return 0;
+    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps); paintCommandBands(dc); EndPaint(hwnd, &ps); return 0; }
+    case WM_DRAWITEM: if (drawCommandButton((const DRAWITEMSTRUCT*)lp)) return TRUE; return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_AGENT_UPDATE: refreshAll(); return 0;
     case WM_SHOW_MESSAGE: openMessageWindow((ShownMessage*)lp); return 0;
     case WM_SHOW_CHOOSER: openChooser((HostChooser*)lp); return 0;
@@ -3113,6 +3254,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDM_LR_EXIT: PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
+        case IDM_LR_VIEW_LOG: viewLocalLog(hwnd); return 0;
         case IDM_LR_SETTINGS:
             DialogBoxW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LR_SETTINGS), hwnd, settingsDlgProc);
             refreshAll();
@@ -3469,6 +3611,11 @@ bool createWindow(HINSTANCE inst, const std::string& nodeName)
     g_list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_NOSORTHEADER,
                              0, 0, 0, 0, g_window, NULL, inst, NULL);
     SendMessageW(g_list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    for (int i = 0; i < kLrCommandCount; ++i) {   // the command bar, see commandLayout
+        HWND b = CreateWindowExW(0, L"BUTTON", kLrCommands[i].label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                 0, 0, 10, 10, g_window, (HMENU)(INT_PTR)kLrCommands[i].id, inst, NULL);
+        SendMessageW(b, WM_SETFONT, (WPARAM)font, TRUE);
+    }
     SendMessageW(g_hostText, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(g_timeText, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(g_reportText, WM_SETFONT, (WPARAM)font, TRUE);

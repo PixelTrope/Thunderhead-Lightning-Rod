@@ -12,7 +12,11 @@ BEGIN
     END
     POPUP "&Control"
     BEGIN
-        MENUITEM "&Settings", IDM_LR_SETTINGS
+        POPUP "&LightningRod Control"
+        BEGIN
+            MENUITEM "&View Local Log", IDM_LR_VIEW_LOG
+            MENUITEM "&Settings", IDM_LR_SETTINGS
+        END
     END
     POPUP "&Help"
     BEGIN
