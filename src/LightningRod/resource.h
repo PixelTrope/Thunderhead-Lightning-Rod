@@ -7,6 +7,8 @@
 #define IDM_LR_EXIT             1001
 #define IDM_LR_SETTINGS         1101
 #define IDM_LR_VIEW_LOG         1102
+#define IDM_LR_UTILITIES        1201  // Node Control > Utilities (a button that opens its nested commands)
+#define IDM_LR_START_DELUGE     1202
 #define IDM_LR_ABOUT            1301
 
 // Settings dialog

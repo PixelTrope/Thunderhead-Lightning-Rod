@@ -17,6 +17,13 @@ BEGIN
             MENUITEM "&View Local Log", IDM_LR_VIEW_LOG
             MENUITEM "&Settings", IDM_LR_SETTINGS
         END
+        POPUP "&Node Control"
+        BEGIN
+            POPUP "&Utilities"
+            BEGIN
+                MENUITEM "Start &Deluge", IDM_LR_START_DELUGE
+            END
+        END
     END
     POPUP "&Help"
     BEGIN

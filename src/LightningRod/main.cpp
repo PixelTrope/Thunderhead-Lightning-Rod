@@ -2716,14 +2716,17 @@ HWND g_hostText = NULL, g_timeText = NULL, g_reportText = NULL, g_list = NULL;
 HFONT uiFont();
 
 struct LrCommandGroup { const wchar_t* name; COLORREF band; COLORREF face; };
-struct LrCommandDef { int id; const wchar_t* label; int group; };
+struct LrCommandDef { int id; const wchar_t* label; int group; int parent; };   // parent: the button whose pop-up menu lists this command
 
 const LrCommandGroup kLrGroups[] = {
-    { L"LightningRod Control", RGB(242, 216, 160), RGB(234, 196, 116) },   // Thunderhead's colours for the same group
+    { L"LightningRod Control", RGB(242, 216, 160), RGB(234, 196, 116) },   // Thunderhead's colours for the same groups
+    { L"Node Control",         RGB(180, 206, 242), RGB(140, 180, 232) },
 };
 const LrCommandDef kLrCommands[] = {
-    { IDM_LR_VIEW_LOG, L"View Local Log", 0 },
-    { IDM_LR_SETTINGS, L"Settings",       0 },
+    { IDM_LR_VIEW_LOG,     L"View Local Log", 0, 0 },
+    { IDM_LR_SETTINGS,     L"Settings",       0, 0 },
+    { IDM_LR_UTILITIES,    L"Utilities",      1, 0 },
+    { IDM_LR_START_DELUGE, L"Start Deluge",   1, IDM_LR_UTILITIES },
 };
 const int kLrGroupCount = sizeof(kLrGroups) / sizeof(kLrGroups[0]);
 const int kLrCommandCount = sizeof(kLrCommands) / sizeof(kLrCommands[0]);
@@ -2745,7 +2748,7 @@ LrCommandLayout commandLayout(int left, int top, int width)
         int n = 0;
         RECT band = { left, y - kCmdBandPad, left + width, 0 };
         for (int i = 0; i < kLrCommandCount; ++i) {
-            if (kLrCommands[i].group != g) continue;
+            if (kLrCommands[i].group != g || kLrCommands[i].parent) continue;   // nested commands live in their parent's menu
             RECT r = { x0 + (n % cols) * (bw + kCmdGap), y + (n / cols) * (kCmdHeight + kCmdGap), 0, 0 };
             r.right = r.left + bw;
             r.bottom = r.top + kCmdHeight;
@@ -2766,6 +2769,42 @@ const LrCommandDef* commandDef(int id)
 {
     for (int i = 0; i < kLrCommandCount; ++i) if (kLrCommands[i].id == id) return &kLrCommands[i];
     return NULL;
+}
+
+bool hasNested(int id)
+{
+    for (int i = 0; i < kLrCommandCount; ++i) if (kLrCommands[i].parent == id) return true;
+    return false;
+}
+
+// Windows XP (and Server 2003): version 5.x. Deluge does not run there.
+bool isWindowsXp()
+{
+    OSVERSIONINFOW v;
+    memset(&v, 0, sizeof(v));
+    v.dwOSVersionInfoSize = sizeof(v);
+#pragma warning(suppress: 4996)
+    return GetVersionExW(&v) && v.dwMajorVersion < 6;
+}
+
+// Whether a command is available on this node: Start Deluge is greyed on Windows XP.
+bool commandEnabled(int id)
+{
+    return id != IDM_LR_START_DELUGE || !isWindowsXp();
+}
+
+// A parent button's nested commands, as a pop-up menu under the button.
+void showNestedMenu(HWND hwnd, int parentId)
+{
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < kLrCommandCount; ++i) {
+        if (kLrCommands[i].parent != parentId) continue;
+        AppendMenuW(m, MF_STRING | (commandEnabled(kLrCommands[i].id) ? 0 : MF_GRAYED), kLrCommands[i].id, kLrCommands[i].label);
+    }
+    RECT r;
+    GetWindowRect(GetDlgItem(hwnd, parentId), &r);
+    TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom, 0, hwnd, NULL);
+    DestroyMenu(m);
 }
 
 // pct parts of a to 100 - pct parts of b
@@ -2801,6 +2840,12 @@ bool drawCommandButton(const DRAWITEMSTRUCT* di)
     DeleteObject(b);
     b = CreateSolidBrush(edge);
     FrameRect(di->hDC, &rc, b);
+    bool nested = hasNested(def->id);
+    if (nested) {   // the double frame marks a button that opens nested commands, as in Thunderhead
+        RECT inner = rc;
+        InflateRect(&inner, -3, -3);
+        FrameRect(di->hDC, &inner, b);
+    }
     DeleteObject(b);
     wchar_t text[128];
     GetWindowTextW(di->hwndItem, text, 128);
@@ -2813,10 +2858,23 @@ bool drawCommandButton(const DRAWITEMSTRUCT* di)
     SelectObject(di->hDC, oldFont);
     if (di->itemState & ODS_FOCUS) {
         RECT fr = rc;
-        InflateRect(&fr, -3, -3);
+        InflateRect(&fr, nested ? -5 : -3, nested ? -5 : -3);
         DrawFocusRect(di->hDC, &fr);
     }
     return true;
+}
+
+// Start Deluge: the Deluge applet beside this executable.
+void startDeluge(HWND owner)
+{
+    std::wstring path = exeDirectory() + L"\\Deluge.exe";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        logLine("Start Deluge: " + narrow(path) + " is not there");
+        MessageBoxW(owner, (L"Deluge is not installed on this node: " + path + L" does not exist.").c_str(), L"Lightning Rod", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    INT_PTR r = (INT_PTR)ShellExecuteW(owner, L"open", path.c_str(), NULL, exeDirectory().c_str(), SW_SHOWNORMAL);
+    logLine(r > 32 ? "Start Deluge: started " + narrow(path) : format("Start Deluge: failed, ShellExecute code %d", (int)r));
 }
 
 // View Local Log: this agent's log of the day, LightningRod-YYYY-MM-DD.log
@@ -2991,6 +3049,7 @@ void layout(HWND hwnd)
     MoveWindow(g_reportText, margin, y, rc.right - 2 * margin, line, TRUE); y += line + 6;
     g_commandLayout = commandLayout(margin, y, rc.right - 2 * margin);
     for (int i = 0; i < kLrCommandCount; ++i) {
+        if (kLrCommands[i].parent) continue;
         const RECT& r = g_commandLayout.buttons[i];
         MoveWindow(GetDlgItem(hwnd, kLrCommands[i].id), r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
     }
@@ -3255,6 +3314,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDM_LR_EXIT: PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
         case IDM_LR_VIEW_LOG: viewLocalLog(hwnd); return 0;
+        case IDM_LR_UTILITIES: showNestedMenu(hwnd, IDM_LR_UTILITIES); return 0;
+        case IDM_LR_START_DELUGE: if (commandEnabled(IDM_LR_START_DELUGE)) startDeluge(hwnd); return 0;
         case IDM_LR_SETTINGS:
             DialogBoxW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LR_SETTINGS), hwnd, settingsDlgProc);
             refreshAll();
@@ -3612,10 +3673,14 @@ bool createWindow(HINSTANCE inst, const std::string& nodeName)
                              0, 0, 0, 0, g_window, NULL, inst, NULL);
     SendMessageW(g_list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     for (int i = 0; i < kLrCommandCount; ++i) {   // the command bar, see commandLayout
+        if (kLrCommands[i].parent) continue;
         HWND b = CreateWindowExW(0, L"BUTTON", kLrCommands[i].label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                  0, 0, 10, 10, g_window, (HMENU)(INT_PTR)kLrCommands[i].id, inst, NULL);
         SendMessageW(b, WM_SETFONT, (WPARAM)font, TRUE);
+        EnableWindow(b, commandEnabled(kLrCommands[i].id));
     }
+    for (int i = 0; i < kLrCommandCount; ++i)   // the menu mirrors the buttons' availability
+        if (!commandEnabled(kLrCommands[i].id)) EnableMenuItem(GetMenu(g_window), kLrCommands[i].id, MF_BYCOMMAND | MF_GRAYED);
     SendMessageW(g_hostText, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(g_timeText, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(g_reportText, WM_SETFONT, (WPARAM)font, TRUE);
