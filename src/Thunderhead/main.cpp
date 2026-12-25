@@ -127,6 +127,9 @@ bool resultSays(const std::string& result, const char* words) { return toLower(r
 // The fix for a known failure, from the words of its result; empty when none is known.
 std::string suggestedFix(const std::string& result)
 {
+    if (resultSays(result, "not elevated"))
+        return "Use Restart LR Elevated (under Restart LR) and approve the UAC prompt once at the client's console or over TeamViewer. "
+               "Lightning Rod then registers its elevated logon task and every later start is elevated without a prompt.";
     if (resultSays(result, "did not prove it"))
         return "The client's farm.key is not this host's. Delete farm.key from the client's shared folder; Thunderhead writes its own "
                "at the next check and the agent reconnects by itself.";
@@ -257,9 +260,38 @@ void noReply(NodeRecord* n, const std::string& what, const std::string& attempte
 // The one gate in front of every message Thunderhead sends to a client: nothing
 // but SET, the report schedule, leaves this host for a node whose shared folder
 // it has not read (see the shared-folder gate). Every send site goes through here.
+// The commands that need administrative rights on the client. An agent from
+// 0.6.44 reports in HELLO whether it has them (elevated=); when it says no,
+// these are not sent and the operator gets a failure dialog naming the client,
+// since Windows would refuse them there with access denied.
+bool verbNeedsElevation(const std::string& verb)
+{
+    return verb == "BATCH" || verb == "SHARE" || verb == "RENAME" || verb == "TIME" || verb == "PRIORITY";
+}
+
+bool agentNotElevated(const NodeRecord* n) { return n->hello.has("elevated") && !parseBool(n->hello.get("elevated")); }
+
+const char* const kNotElevatedResult = "not sent: Lightning Rod on the client runs without administrative rights (not elevated)";
+
+// The clients among the checked online ones whose agent reports elevated=no, named for a confirm dialog; empty when none.
+std::wstring notElevatedNote(const std::vector<NodeRecord*>& targets)
+{
+    std::wstring names;
+    for (size_t i = 0; i < targets.size(); ++i)
+        if (targets[i]->online && agentNotElevated(targets[i])) names += (names.empty() ? L"" : L", ") + widen(targets[i]->name);
+    if (names.empty()) return names;
+    return L"\n\nNot sent to " + names + L": Lightning Rod there runs without administrative rights. Use Restart LR Elevated first.";
+}
+
 bool sendGated(NodeRecord* n, const Message& m)
 {
     if (m.verb != "SET" && !commandAllowed(n, m.oneLine())) { playEventSound(SoundThNoReply); return false; }
+    if (verbNeedsElevation(m.verb) && agentNotElevated(n)) {
+        logEvent(format("%s not sent to %s: Lightning Rod there is not elevated", m.verb.c_str(), n->name.c_str()));
+        commandFailed(n, describeCommand(m.verb, m), kNotElevatedResult);
+        playEventSound(SoundThNoReply);
+        return false;
+    }
     if (!g_server->send(n->conn, m)) {
         noReply(n, m.verb + " could not be sent: its connection is gone", g_automaticSend ? std::string() : describeCommand(m.verb, m));
         return false;
@@ -359,7 +391,9 @@ const CommandDef kCommands[] = {
     { IDC_CMD_SET_TIME,        L"Set Client Date and Time",       NULL,      true,  GroupNode, IDC_CMD_UTILITIES },
     { IDC_CMD_START_TV,        L"Start TeamViewer",               NULL,      true,  GroupNode, IDC_CMD_UTILITIES },
     { IDC_CMD_PING,            L"Ping LR",                        NULL,      true,  GroupRod, 0 },
-    { IDC_CMD_RESTART_LR,      L"Restart LR",                     "RESTART", true,  GroupRod, 0 },
+    { IDC_CMD_RESTART_LR,      L"Restart LR",                     NULL,      true,  GroupRod, 0 },
+    { IDC_CMD_RESTART_LR_NOW,  L"Restart LR",                     "RESTART", true,  GroupRod, IDC_CMD_RESTART_LR },
+    { IDC_CMD_RESTART_LR_ELEVATED, L"Restart LR Elevated",        NULL,      true,  GroupRod, IDC_CMD_RESTART_LR },   // restartElevated
     { IDC_CMD_UPDATE,          L"Update LR",                      NULL,      true,  GroupRod, 0 },
     { IDC_CMD_EXIT_LR,         L"Exit LR",                        NULL,      true,  GroupRod, 0 },   // confirmed per client by exitChecked
     { IDC_CMD_ADD_CLIENT,      L"Add Client at Address",          NULL,      true,  GroupRod, 0 },   // needs no checked client: a client that has not connected
@@ -368,6 +402,7 @@ const CommandDef kCommands[] = {
     { IDC_CMD_SET_RELAY,       L"Relay Settings",                 NULL,      true,  GroupRod, IDC_CMD_CONFIGURE },
     { IDC_CMD_VIEW_REMOTE_LOG, L"View Remote Log",                NULL,      true,  GroupRod, IDC_CMD_CONFIGURE },
     { IDC_CMD_REMOVE_OFFLINE,  L"Delist Offline Clients",         NULL,      true,  GroupRod, IDC_CMD_CONFIGURE },
+    { IDC_CMD_EDIT_FLAGS,      L"Edit Info Flags",                NULL,      true,  GroupRod, IDC_CMD_CONFIGURE },
     { IDC_CMD_MESSAGE,         L"Display Message",                NULL,      true,  GroupComms, 0 },
     { IDC_CMD_SOUND,           L"Play Sound",                     NULL,      true,  GroupComms, 0 },
     { IDC_CMD_MUTE,            L"Mute Checked Clients",           NULL,      true,  GroupComms, 0 },
@@ -560,7 +595,7 @@ std::wstring columnText(const NodeRecord& n, int col)
     case ColName:         return widen(n.name.empty() ? n.mac : n.name);
     case ColIp:           return widen(nodeIp(n));
     case ColMac:          return widen(n.mac);
-    case ColStatus:       return n.updating ? L"Updating" : n.online ? L"Online"
+    case ColStatus:       return n.updating ? L"Updating" : n.online ? (agentNotElevated(&n) ? L"Online, not elevated" : L"Online")
                                : (n.lastAnnounceMs && tickMs() - n.lastAnnounceMs < 12000) ? L"Announcing" : L"Offline";
     case ColAgent:        return widen(n.hello.get("agent"));
     case ColRendering:    return !live ? L"" : (parseBool(r.get("rendering")) ? L"Yes" : L"No");
@@ -937,6 +972,9 @@ void showStaticPane(NodeRecord* n)
     add(L"Auto Shutdown", n->autoShutdown ? L"Yes" : isRenderHost(n) ? L"No (never for a Net Render Host)" : L"No");
     add(L"Boot on Alarm time", n->bootAlarm.empty() ? std::wstring(L"not set") : bootAlarmText(n->bootAlarm));
     add(L"Agent", widen(h.get("agent")));
+    add(L"Administrative rights", !h.has("elevated") ? std::wstring(L"not reported (agent before 0.6.44)")
+                                 : parseBool(h.get("elevated")) ? std::wstring(L"Yes (elevated)")
+                                 : std::wstring(L"No: Run Remote File, Create Remote Shared Folder, Rename Node, Set Client Time and Change Render Priority are refused; use Restart LR Elevated"));
     add(L"Shared folder", widen(shareStateText(n)));
     add(L"Authentication", widen(authText(n)));
     add(L"Net Render Host", renderHostText(n));
@@ -984,7 +1022,7 @@ void showStaticPane(NodeRecord* n)
     } else {
         add(L"Clock offset", std::wstring());
     }
-    static const char* const knownHello[] = { "agent", "os", "cpu", "cpu_mhz", "cores", "mem_mb", "mem_installed_mb", "mem_type", "disk_total_mb", "board",
+    static const char* const knownHello[] = { "agent", "elevated", "os", "cpu", "cpu_mhz", "cores", "mem_mb", "mem_installed_mb", "mem_type", "disk_total_mb", "board",
                                               "chipset", "gpu", "vram_mb", "ip", "mac", "name", "lightning3_path", "lightning3_version",
                                               "lightning2_path", "lightning2_version", "relay", "relay_ip", "render_host", "render_bin", "render_bin_exists", "bryce3_path", "bryce3_version", "bryce2_path", "bryce2_version", "bryce1_path", "bryce1_version" };
     static const char* const knownReport[] = { "cpu_pct", "cpu_temp_c", "disk_free_mb", "lightning", "lightning_cpu_pct",
@@ -1883,6 +1921,18 @@ void sendCommand(const char* verb)
     sendCommandMessage(Message(verb));
 }
 
+// Restart LR Elevated: RESTART with elevated=yes. An agent without administrative
+// rights starts its elevated copy through UAC (consent at the client's console)
+// and ends when that copy runs; one that is already elevated restarts as usual.
+const char* const kElevatedAgent = "0.6.44";
+void sendVersioned(const Message& m, const std::string& label, const char* minAgent);
+void restartElevated()
+{
+    Message m("RESTART");
+    m.set("elevated", std::string("yes"));
+    sendVersioned(m, "RESTART elevated (Restart LR Elevated)", kElevatedAgent);
+}
+
 // Exit LR: one warning per checked online client before its EXIT, naming the
 // client and its address, since an agent that has exited cannot be reached
 // again from here. "Yes, really End LR" sends it, "Skip this Client" goes on
@@ -2452,7 +2502,7 @@ void changeRenderPriority()
         radios[i].nButtonID = 200 + i;
         radios[i].pszButtonText = labels[i].c_str();
     }
-    std::wstring content = widen(format("The priority class of Lightning.exe is changed on %u checked client(s).", (unsigned)nodes.size()));
+    std::wstring content = widen(format("The priority class of Lightning.exe is changed on %u checked client(s).", (unsigned)nodes.size())) + notElevatedNote(nodes);
     TASKDIALOGCONFIG tc;
     memset(&tc, 0, sizeof(tc));
     tc.cbSize = sizeof(tc);
@@ -2851,7 +2901,7 @@ bool confirmBatch(HWND owner)
     std::wstring content = widen(format("No error checking and no check for harmful code is done on this file. It is run on "
                                         "%d checked online client(s) exactly as written, with the rights Lightning Rod "
                                         "has on each client.\n\n", g_batchOnline)) +
-                           L"Are you ABSOLUTELY sure you want this file to run on the remote client(s) ?";
+                           L"Are you ABSOLUTELY sure you want this file to run on the remote client(s) ?" + notElevatedNote(checkedNodes());
     TASKDIALOG_BUTTON buttons[2] = { { 300, L"Yes, Execute" }, { 301, L"No, Cancel" } };
     TASKDIALOGCONFIG cc;
     memset(&cc, 0, sizeof(cc));
@@ -3411,6 +3461,159 @@ INT_PTR CALLBACK renameDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         break;
     }
     return FALSE;
+}
+
+// ---------------------------------------------------------------- Edit Info Flags
+// One dialog per checked client, online or offline, pre-filled with the
+// client's record as nodes.txt holds it: Group, Comment, the six Info Flags,
+// the Boot on Alarm time and Auto Shutdown. Confirm saves that client and
+// opens the next, Skip leaves it unchanged and opens the next, Cancel All ends
+// the pass (clients already confirmed stay saved). Nothing is sent to the
+// agent: the fields are Thunderhead's record only, as in Client details.
+struct EditFlagsData {
+    std::wstring info;
+    std::vector<std::wstring> groups;   // every group in use, for the combo box list
+    std::string group, comment, bootAlarm;
+    bool wol, boot, autoLogin, autoRod, autoLightning, renderHost, autoShutdown;
+};
+
+void editFlagsAlarmToPicker(HWND dlg, const std::string& stored)
+{
+    int hour = 6, minute = 0;
+    bool set = !stored.empty() && parseBootAlarm(stored, hour, minute);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    st.wHour = (WORD)hour; st.wMinute = (WORD)minute; st.wSecond = 0; st.wMilliseconds = 0;
+    SendDlgItemMessageW(dlg, IDC_EF_ALARM, DTM_SETSYSTEMTIME, set ? GDT_VALID : GDT_NONE, (LPARAM)&st);
+}
+
+std::string editFlagsAlarmFromPicker(HWND dlg)
+{
+    SYSTEMTIME st;
+    if (SendDlgItemMessageW(dlg, IDC_EF_ALARM, DTM_GETSYSTEMTIME, 0, (LPARAM)&st) != GDT_VALID) return std::string();
+    return format("%02d:%02d", st.wHour, st.wMinute);
+}
+
+INT_PTR CALLBACK editFlagsDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (INT_PTR r = themeDialogMessage(dlg, msg, wp, lp)) return r;
+    static EditFlagsData* d = NULL;
+    switch (msg) {
+    case WM_INITDIALOG: {
+        d = (EditFlagsData*)lp;
+        SetDlgItemTextW(dlg, IDC_EF_INFO, d->info.c_str());
+        for (size_t i = 0; i < d->groups.size(); ++i) SendDlgItemMessageW(dlg, IDC_EF_GROUP, CB_ADDSTRING, 0, (LPARAM)d->groups[i].c_str());
+        SendDlgItemMessageW(dlg, IDC_EF_GROUP, CB_LIMITTEXT, 64, 0);
+        SetDlgItemTextW(dlg, IDC_EF_GROUP, widen(d->group).c_str());
+        SendDlgItemMessageW(dlg, IDC_EF_COMMENT, EM_LIMITTEXT, 1024, 0);
+        SetDlgItemTextW(dlg, IDC_EF_COMMENT, widen(d->comment).c_str());
+        CheckDlgButton(dlg, IDC_EF_WOL, d->wol ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_BOOT, d->boot ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_AUTOLOGIN, d->autoLogin ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_AUTOROD, d->autoRod ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_AUTOLIGHTNING, d->autoLightning ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_RENDERHOST, d->renderHost ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_EF_AUTOSHUTDOWN, d->autoShutdown && !d->renderHost ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(dlg, IDC_EF_AUTOSHUTDOWN), !d->renderHost);
+        SendDlgItemMessageW(dlg, IDC_EF_ALARM, DTM_SETFORMATW, 0, (LPARAM)L"hh:mm tt");
+        editFlagsAlarmToPicker(dlg, d->bootAlarm);
+        SetFocus(GetDlgItem(dlg, IDOK));
+        return FALSE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDC_EF_RENDERHOST && HIWORD(wp) == BN_CLICKED) {
+            bool host = IsDlgButtonChecked(dlg, IDC_EF_RENDERHOST) == BST_CHECKED;
+            if (host) CheckDlgButton(dlg, IDC_EF_AUTOSHUTDOWN, BST_UNCHECKED);
+            EnableWindow(GetDlgItem(dlg, IDC_EF_AUTOSHUTDOWN), !host);
+            return TRUE;
+        }
+        if (LOWORD(wp) == IDOK) {
+            wchar_t buf[2048];
+            GetDlgItemTextW(dlg, IDC_EF_GROUP, buf, 2048);   d->group = narrow(trim(std::wstring(buf)));
+            GetDlgItemTextW(dlg, IDC_EF_COMMENT, buf, 2048); d->comment = narrow(trim(std::wstring(buf)));
+            d->wol = IsDlgButtonChecked(dlg, IDC_EF_WOL) == BST_CHECKED;
+            d->boot = IsDlgButtonChecked(dlg, IDC_EF_BOOT) == BST_CHECKED;
+            d->autoLogin = IsDlgButtonChecked(dlg, IDC_EF_AUTOLOGIN) == BST_CHECKED;
+            d->autoRod = IsDlgButtonChecked(dlg, IDC_EF_AUTOROD) == BST_CHECKED;
+            d->autoLightning = IsDlgButtonChecked(dlg, IDC_EF_AUTOLIGHTNING) == BST_CHECKED;
+            d->renderHost = IsDlgButtonChecked(dlg, IDC_EF_RENDERHOST) == BST_CHECKED;
+            d->autoShutdown = !d->renderHost && IsDlgButtonChecked(dlg, IDC_EF_AUTOSHUTDOWN) == BST_CHECKED;
+            d->bootAlarm = editFlagsAlarmFromPicker(dlg);
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wp) == IDCANCEL || LOWORD(wp) == IDABORT) { EndDialog(dlg, LOWORD(wp)); return TRUE; }
+        break;
+    }
+    return FALSE;
+}
+
+// Applies one confirmed dialog to its record; returns the number of fields that changed.
+int applyEditFlags(NodeRecord* n, const EditFlagsData& d)
+{
+    int changed = 0;
+    std::string log;
+    #define TLR_EF_STR(field, key) if (n->field != d.field) { n->field = d.field; ++changed; log += std::string(" ") + key + "=" + d.field; }
+    #define TLR_EF_BOOL(field, key) if (n->field != d.field) { n->field = d.field; ++changed; log += std::string(" ") + key + "=" + boolText(d.field); }
+    TLR_EF_STR(group, "group")
+    TLR_EF_STR(comment, "comment")
+    TLR_EF_BOOL(wol, "wol")
+    TLR_EF_BOOL(boot, "boot")
+    TLR_EF_STR(bootAlarm, "boot_alarm")
+    TLR_EF_BOOL(autoLogin, "autologin")
+    TLR_EF_BOOL(autoRod, "autostart_rod")
+    TLR_EF_BOOL(autoLightning, "autostart_lightning")
+    TLR_EF_BOOL(renderHost, "render_host")
+    TLR_EF_BOOL(autoShutdown, "auto_shutdown")
+    #undef TLR_EF_STR
+    #undef TLR_EF_BOOL
+    if (changed == 0) { logEvent(format("Edit Info Flags: %s unchanged", n->name.c_str())); return 0; }
+    if (n->renderHost) clearAutoShutdownOfHost(n);
+    g_store->save();
+    logEvent(format("Edit Info Flags: %s%s", n->name.c_str(), log.c_str()));
+    refreshRow(n);
+    if (g_staticNode == n) showStaticPane(n);
+    return changed;
+}
+
+void editFlagsChecked()
+{
+    std::vector<NodeRecord*> targets = checkedNodes();
+    if (targets.empty()) {
+        MessageBoxW(g_main, L"Check the clients whose Info Flags are to be edited first. Offline clients may be checked: the fields are Thunderhead's own record.",
+                    L"Edit Info Flags", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::vector<std::wstring> groups;
+    const std::vector<NodeRecord*>& all = g_store->nodes();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i]->group.empty()) continue;
+        std::wstring g = widen(all[i]->group);
+        if (std::find(groups.begin(), groups.end(), g) == groups.end()) groups.push_back(g);
+    }
+    int shown = 0, confirmed = 0, changed = 0, skipped = 0;
+    bool cancelled = false;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        NodeRecord* n = targets[i];
+        EditFlagsData d;
+        d.info = L"Client " + widen(n->name) + L"   MAC " + widen(n->mac) + L"   IP " + widen(n->ip) + (n->online ? L"   online" : L"   offline") +
+                 widen(format("   (%d of %d)", (int)i + 1, (int)targets.size()));
+        d.groups = groups;
+        d.group = n->group; d.comment = n->comment; d.bootAlarm = n->bootAlarm;
+        d.wol = n->wol; d.boot = n->boot; d.autoLogin = n->autoLogin; d.autoRod = n->autoRod; d.autoLightning = n->autoLightning;
+        d.renderHost = n->renderHost; d.autoShutdown = n->autoShutdown;
+        ++shown;
+        INT_PTR r = DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_EDITFLAGS), g_main, editFlagsDlgProc, (LPARAM)&d);
+        if (r == IDABORT) { cancelled = true; break; }
+        if (r != IDOK) { ++skipped; continue; }
+        ++confirmed;
+        if (applyEditFlags(n, d) > 0) {
+            ++changed;
+            if (!d.group.empty() && std::find(groups.begin(), groups.end(), widen(d.group)) == groups.end()) groups.push_back(widen(d.group));
+        }
+    }
+    updateStatusBar(widen(format("|  Edit Info Flags: %d dialog(s), %d confirmed (%d changed), %d skipped%s", shown, confirmed, changed, skipped,
+                                 cancelled ? ", cancelled" : "")).c_str());
 }
 
 // ---------------------------------------------------------------- Set Relay Address
@@ -6929,12 +7132,13 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_CMD_SEL_OUTDATED: selectGroup(TintOutdated, L"Outdated LR (Yellow)"); return 0;
         case IDC_CMD_SEL_RELAY: selectGroup(TintRelay, L"W7 Relay (Cyan)"); return 0;
         case IDC_CMD_SEL_HOST: selectGroup(TintRenderHost, L"Bryce 3D Net Render Host (Blue)"); return 0;
-        case IDC_CMD_SELECT_GROUP: case IDC_CMD_COMMAND_FILE: case IDC_CMD_UTILITIES: case IDC_CMD_CONFIGURE: case IDC_CMD_BRYCE3D:
+        case IDC_CMD_SELECT_GROUP: case IDC_CMD_COMMAND_FILE: case IDC_CMD_UTILITIES: case IDC_CMD_CONFIGURE: case IDC_CMD_BRYCE3D: case IDC_CMD_RESTART_LR:
             // From the menu these are submenus and never arrive; from the pane the parent button opens its pop-up.
             openCommandPopup(id);
             return 0;
         case IDC_CMD_UPDATE: updateChecked(); return 0;
         case IDC_CMD_RENAME: renameChecked(); return 0;
+        case IDC_CMD_EDIT_FLAGS: editFlagsChecked(); return 0;
         case IDC_CMD_OPEN_SHARE: openSharedFolders(); return 0;
         case IDC_CMD_COPY: copyToClients(); return 0;
         case IDC_CMD_PRIORITY: changeRenderPriority(); return 0;
@@ -6947,6 +7151,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_CMD_SET_TIME: setClientTime(); return 0;
         case IDC_CMD_RUN_LIGHTNING: runLightningAsked(); return 0;
         case IDC_CMD_EXIT_LR: exitChecked(); return 0;
+        case IDC_CMD_RESTART_LR_ELEVATED: restartElevated(); return 0;
         case IDC_CMD_START_TV: startTeamViewer(); return 0;
         case IDC_CMD_MUTE: sendAudio("mute"); return 0;
         case IDC_CMD_UNMUTE: sendAudio("unmute"); return 0;

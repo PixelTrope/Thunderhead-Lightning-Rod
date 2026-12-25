@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <shellapi.h>
 #include <string>
 #include <vector>
@@ -22,56 +23,57 @@
 namespace {
 
 enum FieldKind { KindText, KindFile, KindFolder, KindCheck };
-struct Field { int id; int browseId; const wchar_t* key; const wchar_t* def; FieldKind kind; };
+enum FieldGroup { GroupFiles, GroupVideo, GroupAudio, GroupContainer };
+struct Field { int id; int browseId; int labelId; const wchar_t* key; const wchar_t* def; FieldKind kind; FieldGroup group; };
 
 enum { F_FOLDER, F_FFMPEG, F_PREFIX, F_AUDIO, F_OUT, F_INJECTOR, F_INFPS, F_OUTFPS, F_VCODEC, F_PRESET, F_CRF, F_PROFILE, F_TAG, F_MAXRATE, F_BUFSIZE, F_KEYINT, F_MINKEYINT, F_BFRAMES, F_PRIM, F_TRC, F_MATRIX, F_RANGE, F_SMATRIX, F_SRANGE, F_SFLAGS, F_PIXFMT, F_CSPACE, F_CPRIM, F_CTRC, F_CRANGE, F_LOOP, F_LI, F_LTP, F_LRA, F_VOLUME, F_ARATE, F_PANLAYOUT, F_C0, F_C1, F_C2, F_C3, F_ACODEC, F_ABITRATE, F_SHORTEST, F_FASTSTART, F_COUNT };
 
 const Field kFields[F_COUNT] = {
-    { IDC_F_FOLDER, IDC_B_FOLDER, L"folder", L"", KindFolder },
-    { IDC_F_FFMPEG, IDC_B_FFMPEG, L"ffmpeg", L"", KindFile },
-    { IDC_F_PREFIX, 0, L"prefix", L"frame", KindText },
-    { IDC_F_AUDIO, IDC_B_AUDIO, L"audio", L"default.wav", KindFile },
-    { IDC_F_OUT, IDC_B_OUT, L"out", L"deluge-output.mp4", KindFile },
-    { IDC_F_INJECTOR, IDC_B_INJECTOR, L"injector", L"", KindFile },
-    { IDC_F_INFPS, 0, L"in_fps", L"60", KindText },
-    { IDC_F_OUTFPS, 0, L"out_fps", L"60", KindText },
-    { IDC_F_VCODEC, 0, L"vcodec", L"libx265", KindText },
-    { IDC_F_PRESET, 0, L"preset", L"medium", KindText },
-    { IDC_F_CRF, 0, L"crf", L"12", KindText },
-    { IDC_F_PROFILE, 0, L"profile", L"main10", KindText },
-    { IDC_F_TAG, 0, L"tag", L"hvc1", KindText },
-    { IDC_F_MAXRATE, 0, L"vbv_maxrate", L"100000", KindText },
-    { IDC_F_BUFSIZE, 0, L"vbv_bufsize", L"200000", KindText },
-    { IDC_F_KEYINT, 0, L"keyint", L"30", KindText },
-    { IDC_F_MINKEYINT, 0, L"min_keyint", L"30", KindText },
-    { IDC_F_BFRAMES, 0, L"bframes", L"2", KindText },
-    { IDC_F_PRIM, 0, L"colorprim", L"bt709", KindText },
-    { IDC_F_TRC, 0, L"transfer", L"bt709", KindText },
-    { IDC_F_MATRIX, 0, L"colormatrix", L"bt709", KindText },
-    { IDC_F_RANGE, 0, L"range", L"limited", KindText },
-    { IDC_F_SMATRIX, 0, L"scale_matrix", L"bt709", KindText },
-    { IDC_F_SRANGE, 0, L"scale_range", L"tv", KindText },
-    { IDC_F_SFLAGS, 0, L"scale_flags", L"spline+accurate_rnd+full_chroma_int", KindText },
-    { IDC_F_PIXFMT, 0, L"pix_fmt", L"yuv420p10le", KindText },
-    { IDC_F_CSPACE, 0, L"colorspace", L"bt709", KindText },
-    { IDC_F_CPRIM, 0, L"color_primaries", L"bt709", KindText },
-    { IDC_F_CTRC, 0, L"color_trc", L"bt709", KindText },
-    { IDC_F_CRANGE, 0, L"color_range", L"tv", KindText },
-    { IDC_F_LOOP, 0, L"loop_audio", L"1", KindCheck },
-    { IDC_F_LI, 0, L"loudnorm_i", L"-16", KindText },
-    { IDC_F_LTP, 0, L"loudnorm_tp", L"-1.5", KindText },
-    { IDC_F_LRA, 0, L"loudnorm_lra", L"11", KindText },
-    { IDC_F_VOLUME, 0, L"volume", L"0.85", KindText },
-    { IDC_F_ARATE, 0, L"aresample", L"48000", KindText },
-    { IDC_F_PANLAYOUT, 0, L"pan_layout", L"4.0", KindText },
-    { IDC_F_C0, 0, L"pan_c0", L"c0", KindText },
-    { IDC_F_C1, 0, L"pan_c1", L"0*c0", KindText },
-    { IDC_F_C2, 0, L"pan_c2", L"0*c0", KindText },
-    { IDC_F_C3, 0, L"pan_c3", L"c0", KindText },
-    { IDC_F_ACODEC, 0, L"acodec", L"aac", KindText },
-    { IDC_F_ABITRATE, 0, L"abitrate", L"512k", KindText },
-    { IDC_F_SHORTEST, 0, L"shortest", L"1", KindCheck },
-    { IDC_F_FASTSTART, 0, L"faststart", L"1", KindCheck },
+    { IDC_F_FOLDER, IDC_B_FOLDER, IDC_L_FOLDER, L"folder", L"", KindFolder, GroupFiles },
+    { IDC_F_FFMPEG, IDC_B_FFMPEG, IDC_L_FFMPEG, L"ffmpeg", L"", KindFile, GroupFiles },
+    { IDC_F_PREFIX, 0, IDC_L_PREFIX, L"prefix", L"frame", KindText, GroupFiles },
+    { IDC_F_AUDIO, IDC_B_AUDIO, IDC_L_AUDIO, L"audio", L"default.wav", KindFile, GroupFiles },
+    { IDC_F_OUT, IDC_B_OUT, IDC_L_OUT, L"out", L"deluge-output.mp4", KindFile, GroupFiles },
+    { IDC_F_INJECTOR, IDC_B_INJECTOR, IDC_L_INJECTOR, L"injector", L"", KindFile, GroupFiles },
+    { IDC_F_INFPS, 0, IDC_L_INFPS, L"in_fps", L"60", KindText, GroupVideo },
+    { IDC_F_OUTFPS, 0, IDC_L_OUTFPS, L"out_fps", L"60", KindText, GroupVideo },
+    { IDC_F_VCODEC, 0, IDC_L_VCODEC, L"vcodec", L"libx265", KindText, GroupVideo },
+    { IDC_F_PRESET, 0, IDC_L_PRESET, L"preset", L"slow", KindText, GroupVideo },
+    { IDC_F_CRF, 0, IDC_L_CRF, L"crf", L"4", KindText, GroupVideo },
+    { IDC_F_PROFILE, 0, IDC_L_PROFILE, L"profile", L"main10", KindText, GroupVideo },
+    { IDC_F_TAG, 0, IDC_L_TAG, L"tag", L"hvc1", KindText, GroupVideo },
+    { IDC_F_MAXRATE, 0, IDC_L_MAXRATE, L"vbv_maxrate", L"0", KindText, GroupVideo },
+    { IDC_F_BUFSIZE, 0, IDC_L_BUFSIZE, L"vbv_bufsize", L"0", KindText, GroupVideo },
+    { IDC_F_KEYINT, 0, IDC_L_KEYINT, L"keyint", L"30", KindText, GroupVideo },
+    { IDC_F_MINKEYINT, 0, IDC_L_MINKEYINT, L"min_keyint", L"30", KindText, GroupVideo },
+    { IDC_F_BFRAMES, 0, IDC_L_BFRAMES, L"bframes", L"3", KindText, GroupVideo },
+    { IDC_F_PRIM, 0, IDC_L_PRIM, L"colorprim", L"bt709", KindText, GroupVideo },
+    { IDC_F_TRC, 0, IDC_L_TRC, L"transfer", L"bt709", KindText, GroupVideo },
+    { IDC_F_MATRIX, 0, IDC_L_MATRIX, L"colormatrix", L"bt709", KindText, GroupVideo },
+    { IDC_F_RANGE, 0, IDC_L_RANGE, L"range", L"limited", KindText, GroupVideo },
+    { IDC_F_SMATRIX, 0, IDC_L_SMATRIX, L"scale_matrix", L"bt709", KindText, GroupVideo },
+    { IDC_F_SRANGE, 0, IDC_L_SRANGE, L"scale_range", L"tv", KindText, GroupVideo },
+    { IDC_F_SFLAGS, 0, IDC_L_SFLAGS, L"scale_flags", L"spline+accurate_rnd+full_chroma_int", KindText, GroupVideo },
+    { IDC_F_PIXFMT, 0, IDC_L_PIXFMT, L"pix_fmt", L"yuv420p10le", KindText, GroupVideo },
+    { IDC_F_CSPACE, 0, IDC_L_CSPACE, L"colorspace", L"bt709", KindText, GroupVideo },
+    { IDC_F_CPRIM, 0, IDC_L_CPRIM, L"color_primaries", L"bt709", KindText, GroupVideo },
+    { IDC_F_CTRC, 0, IDC_L_CTRC, L"color_trc", L"bt709", KindText, GroupVideo },
+    { IDC_F_CRANGE, 0, IDC_L_CRANGE, L"color_range", L"tv", KindText, GroupVideo },
+    { IDC_F_LOOP, 0, IDC_L_LOOP, L"loop_audio", L"1", KindCheck, GroupAudio },
+    { IDC_F_LI, 0, IDC_L_LI, L"loudnorm_i", L"-16", KindText, GroupAudio },
+    { IDC_F_LTP, 0, IDC_L_LTP, L"loudnorm_tp", L"-1.5", KindText, GroupAudio },
+    { IDC_F_LRA, 0, IDC_L_LRA, L"loudnorm_lra", L"11", KindText, GroupAudio },
+    { IDC_F_VOLUME, 0, IDC_L_VOLUME, L"volume", L"0.85", KindText, GroupAudio },
+    { IDC_F_ARATE, 0, IDC_L_ARATE, L"aresample", L"48000", KindText, GroupAudio },
+    { IDC_F_PANLAYOUT, 0, IDC_L_PANLAYOUT, L"pan_layout", L"4.0", KindText, GroupAudio },
+    { IDC_F_C0, 0, IDC_L_C0, L"pan_c0", L"c0", KindText, GroupAudio },
+    { IDC_F_C1, 0, IDC_L_C1, L"pan_c1", L"0*c0", KindText, GroupAudio },
+    { IDC_F_C2, 0, IDC_L_C2, L"pan_c2", L"0*c0", KindText, GroupAudio },
+    { IDC_F_C3, 0, IDC_L_C3, L"pan_c3", L"c0", KindText, GroupAudio },
+    { IDC_F_ACODEC, 0, IDC_L_ACODEC, L"acodec", L"aac", KindText, GroupAudio },
+    { IDC_F_ABITRATE, 0, IDC_L_ABITRATE, L"abitrate", L"512k", KindText, GroupAudio },
+    { IDC_F_SHORTEST, 0, IDC_L_SHORTEST, L"shortest", L"1", KindCheck, GroupContainer },
+    { IDC_F_FASTSTART, 0, IDC_L_FASTSTART, L"faststart", L"1", KindCheck, GroupContainer },
 };
 
 const wchar_t* const kSettingsName = L"deluge.settings.txt";
@@ -80,6 +82,10 @@ const wchar_t* const kFrameSuffix = L"_%04d.bmp";
 HINSTANCE g_inst = NULL;
 HWND g_main = NULL;
 std::wstring g_values[F_COUNT];
+SIZE g_minClient = { 0, 0 };   // set by layoutMain, read by WM_GETMINMAXINFO
+int g_scrollY = 0;             // vertical scroll position when the client is shorter than the content
+int g_scrollLine = 24;         // one row, for the scroll bar arrows and the wheel
+bool g_inLayout = false;
 
 // ---------------------------------------------------------------- helpers
 std::wstring exeDirectory()
@@ -181,6 +187,212 @@ bool saveSettings()
     return true;
 }
 
+// ---------------------------------------------------------------- layout
+// The window is resizable: every control is placed here from the client
+// size, in dialog units mapped through the dialog font so that it scales
+// with DPI. The field rows share the height above a fixed minimum, and the
+// command-line box takes whatever is left; the Video and Audio fields sit in
+// four columns that widen with the window. When the client is shorter than
+// the content at its minimum row height, a vertical scroll bar appears and
+// the content is laid out at that minimum height, offset by the scroll
+// position; nothing is ever squeezed out of view.
+const int kColumns = 4;
+
+struct Metrics { double ux, uy; };
+
+Metrics metrics(HWND dlg)
+{
+    RECT r = { 0, 0, 4, 8 };
+    MapDialogRect(dlg, &r);
+    Metrics m = { r.right / 4.0, r.bottom / 8.0 };
+    return m;
+}
+
+int dx(const Metrics& m, double d) { return (int)(d * m.ux + 0.5); }
+int dy(const Metrics& m, double d) { return (int)(d * m.uy + 0.5); }
+
+void place(HDWP& h, HWND dlg, int id, int x, int y, int w, int ht)
+{
+    HWND c = GetDlgItem(dlg, id);
+    if (c) h = DeferWindowPos(h, c, NULL, x, y, w < 0 ? 0 : w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+int countFields(FieldGroup g, bool checks)
+{
+    int n = 0;
+    for (int i = 0; i < F_COUNT; ++i) if (kFields[i].group == g && (kFields[i].kind == KindCheck) == checks) ++n;
+    return n;
+}
+
+int groupRows(FieldGroup g)
+{
+    int checks = countFields(g, true), texts = countFields(g, false);
+    if (g == GroupFiles) return texts;                       // one field per row, full width
+    if (g == GroupContainer) return 1;                       // the check boxes side by side
+    return (checks ? 1 : 0) + (texts + kColumns - 1) / kColumns;
+}
+
+void layoutMain(HWND dlg)
+{
+    if (g_inLayout) return;        // SetScrollInfo below sends WM_SIZE
+    g_inLayout = true;
+    RECT rc;
+    GetClientRect(dlg, &rc);
+    if (rc.right <= 0 || rc.bottom <= 0) { g_inLayout = false; return; }
+    const Metrics m = metrics(dlg);
+    const int margin = dx(m, 6), pad = dx(m, 6), gap = dx(m, 4);
+    const int titleH = dy(m, 9), groupPad = dy(m, 2), groupGap = dy(m, 4);
+    const int editH = dy(m, 12), labelH = dy(m, 9), checkH = dy(m, 10);
+    const int btnH = dy(m, 14), btnW = dx(m, 50), browseW = dx(m, 42), captionH = dy(m, 10), previewMin = dy(m, 30);
+    const FieldGroup order[4] = { GroupFiles, GroupVideo, GroupAudio, GroupContainer };
+    const int groupIds[4] = { IDC_GRP_FILES, IDC_GRP_VIDEO, IDC_GRP_AUDIO, IDC_GRP_CONTAINER };
+    int totalRows = 0;
+    for (int g = 0; g < 4; ++g) totalRows += groupRows(order[g]);
+    const int fixed = 2 * margin + 4 * (titleH + groupPad + groupGap) + captionH + dy(m, 2) + previewMin + gap + btnH;
+    const int rowMin = editH + dy(m, 2), rowMax = editH + dy(m, 14);
+    const int need = fixed + totalRows * rowMin;           // the content at its minimum height
+    g_scrollLine = rowMin;
+    const bool scrolling = need > rc.bottom;
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    if (scrolling) {
+        if (g_scrollY > need - rc.bottom) g_scrollY = need - rc.bottom;
+        if (g_scrollY < 0) g_scrollY = 0;
+        si.nMax = need - 1;
+        si.nPage = rc.bottom;
+        si.nPos = g_scrollY;
+    } else {
+        g_scrollY = 0;                                      // an empty range hides the bar
+    }
+    SetScrollInfo(dlg, SB_VERT, &si, TRUE);
+    GetClientRect(dlg, &rc);                                // the bar changes the client width
+    const int W = rc.right, H = scrolling ? need : rc.bottom;
+    int rowH = totalRows ? (H - fixed) / totalRows : rowMin;
+    if (rowH < rowMin) rowH = rowMin;
+    if (rowH > rowMax) rowH = rowMax;
+    int previewH = previewMin + (H - fixed - rowH * totalRows);
+    if (previewH < previewMin) previewH = previewMin;
+    g_minClient.cx = 2 * margin + kColumns * dx(m, 100) + (kColumns - 1) * pad;
+    g_minClient.cy = fixed;                                 // below this the buttons alone fill it
+
+    HDWP h = BeginDeferWindowPos(4 * F_COUNT + 16);
+    const int left = margin, right = W - margin;
+    int y = margin - g_scrollY;
+    for (int g = 0; g < 4; ++g) {
+        const FieldGroup grp = order[g];
+        const int rows = groupRows(grp);
+        const int groupH = titleH + rows * rowH + groupPad;
+        place(h, dlg, groupIds[g], left - dx(m, 2), y, right - left + dx(m, 4), groupH);
+        int rowY = y + titleH;
+        const int innerL = left + pad, innerR = right - pad;
+        const int labelY = (rowH - labelH) / 2 + dy(m, 1), editY = (rowH - editH) / 2, checkY = (rowH - checkH) / 2;
+        if (grp == GroupFiles) {
+            const int labelW = dx(m, 150);
+            for (int i = 0; i < F_COUNT; ++i) {
+                if (kFields[i].group != grp) continue;
+                place(h, dlg, kFields[i].labelId, innerL, rowY + labelY, labelW, labelH);
+                const int editX = innerL + labelW + gap;
+                if (i == F_PREFIX) {
+                    const int prefixW = dx(m, 120);
+                    place(h, dlg, kFields[i].id, editX, rowY + editY, prefixW, editH);
+                    place(h, dlg, IDC_PREFIX_SUFFIX, editX + prefixW + gap, rowY + labelY, innerR - (editX + prefixW + gap), labelH);
+                } else if (kFields[i].browseId) {
+                    place(h, dlg, kFields[i].id, editX, rowY + editY, innerR - browseW - gap - editX, editH);
+                    place(h, dlg, kFields[i].browseId, innerR - browseW, rowY + editY - dy(m, 1), browseW, editH + dy(m, 2));
+                } else {
+                    place(h, dlg, kFields[i].id, editX, rowY + editY, innerR - editX, editH);
+                }
+                rowY += rowH;
+            }
+        } else if (grp == GroupContainer) {
+            int n = countFields(grp, true), k = 0;
+            const int each = n ? (innerR - innerL - (n - 1) * pad) / n : 0;
+            for (int i = 0; i < F_COUNT; ++i) {
+                if (kFields[i].group != grp) continue;
+                place(h, dlg, kFields[i].id, innerL + k * (each + pad), rowY + checkY, each, checkH);
+                ++k;
+            }
+        } else {
+            for (int i = 0; i < F_COUNT; ++i) {     // the check boxes first, one row
+                if (kFields[i].group != grp || kFields[i].kind != KindCheck) continue;
+                place(h, dlg, kFields[i].id, innerL, rowY + checkY, innerR - innerL, checkH);
+                rowY += rowH;
+                break;
+            }
+            const int colW = (innerR - innerL - (kColumns - 1) * pad) / kColumns;
+            const int labelW = colW * 55 / 100;
+            const int perCol = (countFields(grp, false) + kColumns - 1) / kColumns;
+            int k = 0;
+            for (int i = 0; i < F_COUNT; ++i) {
+                if (kFields[i].group != grp || kFields[i].kind == KindCheck) continue;
+                const int col = k / perCol, row = k % perCol;
+                const int x = innerL + col * (colW + pad), yy = rowY + row * rowH;
+                place(h, dlg, kFields[i].labelId, x, yy + labelY, labelW, labelH);
+                place(h, dlg, kFields[i].id, x + labelW + gap, yy + editY, colW - labelW - gap, editH);
+                ++k;
+            }
+        }
+        y += groupH + groupGap;
+    }
+    place(h, dlg, IDC_PREVIEW_LABEL, left + pad, y, right - left - 2 * pad, captionH);
+    y += captionH + dy(m, 2);
+    place(h, dlg, IDC_PREVIEW, left + pad, y, right - left - 2 * pad, previewH);
+    const int btnY = H - margin - btnH - g_scrollY;
+    const int buttons[6] = { IDC_BTN_PREVIEW, IDC_BTN_RUN, IDC_BTN_DEFAULTS, IDC_BTN_SAVE, IDC_BTN_ABOUT, IDCANCEL };
+    for (int b = 0; b < 6; ++b) place(h, dlg, buttons[b], left + pad + b * (btnW + gap + dx(m, 2)), btnY, btnW, btnH);
+    EndDeferWindowPos(h);
+    InvalidateRect(dlg, NULL, TRUE);
+    g_inLayout = false;
+}
+
+void scrollTo(HWND dlg, int pos)
+{
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE;
+    GetScrollInfo(dlg, SB_VERT, &si);
+    int maxPos = si.nMax - (int)si.nPage + 1;
+    if (maxPos < 0) maxPos = 0;
+    if (pos > maxPos) pos = maxPos;
+    if (pos < 0) pos = 0;
+    if (pos == g_scrollY) return;
+    g_scrollY = pos;
+    layoutMain(dlg);
+}
+
+// A control that takes the focus while scrolled out of view is scrolled into it.
+void showFocused(HWND dlg, HWND control)
+{
+    if (!control || !g_scrollLine) return;
+    RECT r, c;
+    GetWindowRect(control, &r);
+    MapWindowPoints(NULL, dlg, (POINT*)&r, 2);
+    GetClientRect(dlg, &c);
+    if (r.top < 0) scrollTo(dlg, g_scrollY + r.top - g_scrollLine);
+    else if (r.bottom > c.bottom) scrollTo(dlg, g_scrollY + (r.bottom - c.bottom) + g_scrollLine);
+}
+
+// The opening size is the template's, scaled with the text size; a display
+// shorter than that gets a window the height of its work area instead.
+void fitToWorkArea(HWND dlg)
+{
+    HMONITOR mon = MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return;
+    RECT wr;
+    GetWindowRect(dlg, &wr);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    const int maxW = mi.rcWork.right - mi.rcWork.left, maxH = mi.rcWork.bottom - mi.rcWork.top;
+    if (w <= maxW && h <= maxH) return;
+    if (w > maxW) w = maxW;
+    if (h > maxH) h = maxH;
+    SetWindowPos(dlg, NULL, mi.rcWork.left + (maxW - w) / 2, mi.rcWork.top + (maxH - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 // ---------------------------------------------------------------- dialog <-> values
 void valuesToDialog(HWND dlg)
 {
@@ -267,27 +479,41 @@ void browseFile(HWND dlg, int field)
     SetDlgItemTextW(dlg, kFields[field].id, chosen.c_str());
 }
 
-int CALLBACK browseFolderInit(HWND h, UINT msg, LPARAM, LPARAM data)
-{
-    if (msg == BFFM_INITIALIZED && data) SendMessageW(h, BFFM_SETSELECTIONW, TRUE, data);
-    return 0;
-}
-
+// The folder picker is the Explorer-style file dialog in its pick-folders
+// mode: resizable, with the navigation pane, address bar and search, and the
+// chosen folder is returned when its Select Folder button is pressed.
 void browseFolder(HWND dlg)
 {
     std::wstring current = dlgText(dlg, IDC_F_FOLDER);
-    BROWSEINFOW bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = dlg;
-    bi.lpszTitle = L"Folder holding the frames and the audio file; the MP4 is written there.";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    bi.lpfn = browseFolderInit;
-    bi.lParam = (LPARAM)current.c_str();
-    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-    if (!pidl) return;
-    wchar_t path[MAX_PATH];
-    if (SHGetPathFromIDListW(pidl, path)) SetDlgItemTextW(dlg, IDC_F_FOLDER, path);
-    CoTaskMemFree(pidl);
+    IFileOpenDialog* fd = NULL;
+    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), NULL, CLSCTX_INPROC_SERVER, __uuidof(IFileOpenDialog), (void**)&fd)) || !fd) {
+        MessageBoxW(dlg, L"The folder dialog could not be created.", L"Deluge", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    DWORD options = 0;
+    fd->GetOptions(&options);
+    fd->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+    fd->SetTitle(L"Folder holding the frames and the audio file; the MP4 is written there");
+    fd->SetOkButtonLabel(L"Select Folder");
+    if (!current.empty()) {
+        IShellItem* item = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(current.c_str(), NULL, __uuidof(IShellItem), (void**)&item)) && item) {
+            fd->SetFolder(item);
+            item->Release();
+        }
+    }
+    if (SUCCEEDED(fd->Show(dlg))) {
+        IShellItem* result = NULL;
+        if (SUCCEEDED(fd->GetResult(&result)) && result) {
+            wchar_t* path = NULL;
+            if (SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                SetDlgItemTextW(dlg, IDC_F_FOLDER, path);
+                CoTaskMemFree(path);
+            }
+            result->Release();
+        }
+    }
+    fd->Release();
 }
 
 // ---------------------------------------------------------------- run log window
@@ -532,7 +758,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
     return FALSE;
 }
 
-INT_PTR CALLBACK mainProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+INT_PTR CALLBACK mainProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_INITDIALOG: {
@@ -544,10 +770,48 @@ INT_PTR CALLBACK mainProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
         loadSettings();
         valuesToDialog(dlg);
         SetDlgItemTextW(dlg, IDC_PREVIEW, assembleCommand().c_str());
+        fitToWorkArea(dlg);
+        layoutMain(dlg);
+        return TRUE;
+    }
+    case WM_SIZE:
+        if (wp != SIZE_MINIMIZED) layoutMain(dlg);
+        return TRUE;
+    case WM_VSCROLL: {
+        SCROLLINFO si;
+        memset(&si, 0, sizeof(si));
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_ALL;
+        GetScrollInfo(dlg, SB_VERT, &si);
+        int pos = g_scrollY;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: pos -= g_scrollLine; break;
+        case SB_LINEDOWN: pos += g_scrollLine; break;
+        case SB_PAGEUP: pos -= (int)si.nPage; break;
+        case SB_PAGEDOWN: pos += (int)si.nPage; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+        case SB_TOP: pos = 0; break;
+        case SB_BOTTOM: pos = si.nMax; break;
+        }
+        scrollTo(dlg, pos);
+        return TRUE;
+    }
+    case WM_MOUSEWHEEL:
+        scrollTo(dlg, g_scrollY - GET_WHEEL_DELTA_WPARAM(wp) * 3 * g_scrollLine / WHEEL_DELTA);
+        return TRUE;
+    case WM_GETMINMAXINFO: {
+        if (!g_minClient.cx) return FALSE;
+        RECT wr, cr;
+        GetWindowRect(dlg, &wr);
+        GetClientRect(dlg, &cr);
+        MINMAXINFO* mmi = (MINMAXINFO*)lp;
+        mmi->ptMinTrackSize.x = g_minClient.cx + (wr.right - wr.left) - cr.right;
+        mmi->ptMinTrackSize.y = g_minClient.cy + (wr.bottom - wr.top) - cr.bottom;
         return TRUE;
     }
     case WM_COMMAND: {
         int id = LOWORD(wp);
+        if (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == BN_SETFOCUS) { showFocused(dlg, (HWND)lp); return TRUE; }
         for (int i = 0; i < F_COUNT; ++i) {
             if (kFields[i].browseId != id) continue;
             if (kFields[i].kind == KindFolder) browseFolder(dlg); else browseFile(dlg, i);

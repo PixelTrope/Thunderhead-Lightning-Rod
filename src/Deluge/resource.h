@@ -11,6 +11,11 @@
 #define IDC_BTN_SAVE            1013
 #define IDC_BTN_ABOUT           1014
 #define IDC_PREFIX_SUFFIX       1015  // the fixed _####.bmp beside the prefix
+#define IDC_PREVIEW_LABEL       1016
+#define IDC_GRP_FILES           1020
+#define IDC_GRP_VIDEO           1021
+#define IDC_GRP_AUDIO           1022
+#define IDC_GRP_CONTAINER       1023
 
 // one edit (or check box) per parameter of the encode; see kFields in main.cpp
 #define IDC_F_FOLDER           1100
@@ -58,6 +63,53 @@
 #define IDC_F_ABITRATE         1142
 #define IDC_F_SHORTEST         1143
 #define IDC_F_FASTSTART        1144
+
+// the label of each field, moved with it by the layout code
+#define IDC_L_FOLDER           1500
+#define IDC_L_FFMPEG           1501
+#define IDC_L_PREFIX           1502
+#define IDC_L_AUDIO            1503
+#define IDC_L_OUT              1504
+#define IDC_L_INJECTOR         1505
+#define IDC_L_INFPS            1506
+#define IDC_L_OUTFPS           1507
+#define IDC_L_VCODEC           1508
+#define IDC_L_PRESET           1509
+#define IDC_L_CRF              1510
+#define IDC_L_PROFILE          1511
+#define IDC_L_TAG              1512
+#define IDC_L_MAXRATE          1513
+#define IDC_L_BUFSIZE          1514
+#define IDC_L_KEYINT           1515
+#define IDC_L_MINKEYINT        1516
+#define IDC_L_BFRAMES          1517
+#define IDC_L_PRIM             1518
+#define IDC_L_TRC              1519
+#define IDC_L_MATRIX           1520
+#define IDC_L_RANGE            1521
+#define IDC_L_SMATRIX          1522
+#define IDC_L_SRANGE           1523
+#define IDC_L_SFLAGS           1524
+#define IDC_L_PIXFMT           1525
+#define IDC_L_CSPACE           1526
+#define IDC_L_CPRIM            1527
+#define IDC_L_CTRC             1528
+#define IDC_L_CRANGE           1529
+#define IDC_L_LOOP             1530
+#define IDC_L_LI               1531
+#define IDC_L_LTP              1532
+#define IDC_L_LRA              1533
+#define IDC_L_VOLUME           1534
+#define IDC_L_ARATE            1535
+#define IDC_L_PANLAYOUT        1536
+#define IDC_L_C0               1537
+#define IDC_L_C1               1538
+#define IDC_L_C2               1539
+#define IDC_L_C3               1540
+#define IDC_L_ACODEC           1541
+#define IDC_L_ABITRATE         1542
+#define IDC_L_SHORTEST         1543
+#define IDC_L_FASTSTART        1544
 
 // the Browse button of each file or folder field
 #define IDC_B_FOLDER           1300

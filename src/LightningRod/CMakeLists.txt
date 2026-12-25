@@ -8,6 +8,7 @@ add_executable(LightningRod WIN32
     TeamViewer.cpp
     Installed.cpp
     Bryce.cpp
+    Elevation.cpp
     LightningRod.rc
     LightningRod.ico
 )

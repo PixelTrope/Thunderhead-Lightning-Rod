@@ -20,6 +20,7 @@
 #include "BryceScene.h"
 #include "Sound.h"
 #include "Auth.h"
+#include "Elevation.h"
 #include "resource.h"
 
 #include <commctrl.h>
@@ -61,6 +62,7 @@ const UINT_PTR kClockTimer = 1;
 Logger g_log;
 HWND g_window = NULL;
 HANDLE g_singleInstance = NULL;
+bool g_elevated = false;         // administrative rights of this process (Elevation.h); elevated= in HELLO
 
 void logLine(const std::string& s) { g_log.write(s); }
 
@@ -1724,6 +1726,7 @@ private:
         m.set("mac", info_.mac);
         m.set("name", info_.name);
         m.set("agent", TLR_VERSION_STRING);
+        m.set("elevated", boolText(g_elevated));
         m.set("ip", info_.ip);
         m.set("os", info_.os);
         m.set("cpu", info_.cpu);
@@ -2454,6 +2457,28 @@ private:
             ack.set("error", err);
             ack.set("action", action);
             sendMessage(ack);
+        } else if (m.verb == "RESTART" && parseBool(m.get("elevated")) && uacPresent() && !g_elevated) {
+            // Restart LR Elevated on an agent without administrative rights: the
+            // elevated copy is started first (UAC asks for consent at the console)
+            // and this copy ends only once it runs; a refusal is acknowledged and
+            // this copy runs on as it was.
+            if (g_singleInstance) { CloseHandle(g_singleInstance); g_singleInstance = NULL; }
+            std::string err;
+            bool ok = startElevatedCopy(err);
+            if (!ok) g_singleInstance = CreateMutexW(NULL, TRUE, L"Local\\LightningRodAgent");
+            Message ack("ACK");
+            ack.set("cmd", m.verb);
+            ack.set("ok", boolText(ok));
+            ack.set("error", ok ? std::string() : "elevation refused: " + err);
+            ack.set("elevated", boolText(ok));
+            sendMessage(ack);
+            logLine(ok ? std::string("RESTART elevated received, elevated copy started, stopping")
+                       : "RESTART elevated: " + err + ", running on without administrative rights");
+            if (!ok) return;
+            playCloseSound();
+            closesocket(tcp_);
+            tcp_ = INVALID_SOCKET;
+            ExitProcess(0);
         } else if (m.verb == "EXIT" || m.verb == "RESTART") {
             Message ack("ACK");
             ack.set("cmd", m.verb);
@@ -3752,6 +3777,20 @@ int main(int argc, char** argv)
     g_singleInstance = CreateMutexW(NULL, TRUE, L"Local\\LightningRodAgent");
     if (g_singleInstance && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
+    // With UAC the agent runs with administrative rights or its commands from
+    // Thunderhead fail: a copy started without them asks for consent and hands
+    // over to the elevated copy it starts; when consent is refused it runs on
+    // and reports elevated=no in HELLO. The elevated copy registers the logon
+    // task that starts every later copy elevated without a prompt.
+    std::string elevationRefused;
+    if (uacPresent() && !processElevated()) {
+        if (g_singleInstance) { CloseHandle(g_singleInstance); g_singleInstance = NULL; }
+        if (startElevatedCopy(elevationRefused)) return 0;
+        g_singleInstance = CreateMutexW(NULL, TRUE, L"Local\\LightningRodAgent");
+        if (g_singleInstance && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    }
+    g_elevated = processElevated();
+
     GetLocalTime(&g_started);
     g_startedMs = tickMs();
     g_log.open(exeDirectory(), L"LightningRod");
@@ -3760,6 +3799,12 @@ int main(int argc, char** argv)
     InitializeCriticalSection(&g_messageLock);
     loadSoundScheme();
     loadSettings();
+    if (uacPresent()) {
+        if (g_elevated) logLine("running with administrative rights; " + installElevatedAutostart());
+        else logLine("running without administrative rights (" + elevationRefused + "); administrative commands from Thunderhead will fail until Restart LR Elevated");
+    } else {
+        logLine(g_elevated ? "running as an administrator (no UAC on this Windows)" : "running without administrative rights (no UAC on this Windows)");
+    }
     removeTree(relayDir() + L"\\");   // staging left by RELAY jobs of a previous run
     DeleteFileW((exeDirectory() + L"\\LightningRod.update.exe").c_str());   // left by the previous update
     DeleteFileW((exeDirectory() + L"\\update.go").c_str());

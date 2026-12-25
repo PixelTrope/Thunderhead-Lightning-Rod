@@ -13,6 +13,7 @@
 #define IDD_RENDERBIN           111
 #define IDD_SHARE               112
 #define IDD_ADDCLIENT           113
+#define IDD_EDITFLAGS           114
 
 #define IDM_FILE_EXIT           1001
 #define IDM_HELP_ABOUT          1301
@@ -83,7 +84,10 @@
 #define IDC_CMD_CONFIGURE       3046
 #define IDC_CMD_BRYCE3D         3047
 #define IDC_CMD_ADD_CLIENT      3048
-#define IDC_CMD_LAST            3048
+#define IDC_CMD_EDIT_FLAGS      3049
+#define IDC_CMD_RESTART_LR_NOW  3050   // nested under Restart LR
+#define IDC_CMD_RESTART_LR_ELEVATED 3051
+#define IDC_CMD_LAST            3051
 
 // rename dialog
 #define IDC_RENAME_INFO         2301
@@ -163,3 +167,16 @@
 #define IDC_SCHEME_BROWSE       2805
 #define IDC_SCHEME_RESET        2806
 #define IDC_SCHEME_PLAY         2807
+
+// Edit Info Flags dialog (one per checked client)
+#define IDC_EF_INFO             3601
+#define IDC_EF_GROUP            3602   // combo box: the client's group, with every group in use to pick from
+#define IDC_EF_COMMENT          3603
+#define IDC_EF_WOL              3604
+#define IDC_EF_BOOT             3605
+#define IDC_EF_ALARM            3606   // Boot on Alarm time picker; its own check box clear = no time set
+#define IDC_EF_AUTOLOGIN        3607
+#define IDC_EF_AUTOROD          3608
+#define IDC_EF_AUTOLIGHTNING    3609
+#define IDC_EF_RENDERHOST       3610
+#define IDC_EF_AUTOSHUTDOWN     3611

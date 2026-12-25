@@ -151,6 +151,7 @@ HELLO
 mac=00-80-64-BF-49-77
 name=WIN7E0007
 agent=0.1.0
+elevated=yes
 ip=42.32.22.107
 os=Windows Embedded Standard Service Pack 1 (6.1.7601)
 cpu=AMD G-T56N Processor
@@ -320,7 +321,7 @@ Thunderhead may send at any time:
 | STOP  |               | terminate Lightning.exe                                |
 | PING  |               | agents from 0.4.0: send HELLO again, then a REPORT with every value, and restart the report timer; 0.2.11 to 0.3.6: the REPORT alone; older: reply PONG |
 | EXIT  |               | reply ACK, then end the agent process                  |
-| RESTART |             | reply ACK, start a new copy of the agent, end this one |
+| RESTART | elevated      | reply ACK, start a new copy of the agent, end this one. `elevated=yes` (agents from 0.6.44, Restart LR Elevated): an agent without administrative rights starts the copy through UAC (consent at the console), replies ACK with `ok=` and `elevated=` and ends only when the copy runs; a refusal is `ok=no` and the agent runs on |
 | UPDATE |              | reply ACK, start the update helper, end this one (see Agent update) |
 | RENAME | name          | set the computer name (takes effect at reboot); reply ACK with the name |
 | PRIORITY | level       | set the priority class of Lightning.exe: RealTime, High, AboveNormal, Normal, BelowNormal or Low; reply ACK |
@@ -1081,6 +1082,21 @@ administrative rights; with UAC enabled the agent must be started elevated
 ordinary users hold on Windows 7, and close running programs by force.
 Thunderhead sends REBOOT only after a rename with the reboot option; restarts
 asked for by the operator go through *Shutdown Node*.
+
+## Administrative rights of the agent
+
+From 0.6.44 HELLO carries `elevated=yes|no`: whether the agent process holds
+administrative rights (an elevated token where UAC exists, membership of
+Administrators on XP). On a Windows with UAC an agent started without them asks
+for consent at once and hands over to the elevated copy it starts; when consent
+is refused it runs on and reports `elevated=no`. An elevated agent registers the
+scheduled task LightningRod (at log on of any user, group Users, highest
+privileges, no time limit, normal priority) and removes Run-key values and
+Startup-folder shortcuts that point at it, so that every later start is elevated
+without a prompt. Thunderhead shows the state in the Status column ("Online, not
+elevated") and in Client details, and does not send BATCH, SHARE, RENAME, TIME or
+PRIORITY to an agent that reports `elevated=no`; the operator gets the failure
+dialog naming the client and *Restart LR Elevated* (under *Restart LR*) as the fix.
 
 ## Shut down and abort
 

@@ -5,118 +5,120 @@
 IDI_DELUGE_APP ICON "Deluge.ico"
 
 // The main window: one edit per parameter of the batch file the applet
-// replaces, grouped as the batch groups them. Layout generated from the
-// field table (gen_deluge.py of 2026-12-20), Segoe UI 9.
-IDD_DELUGE_MAIN DIALOGEX 0, 0, 472, 436
-STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+// replaces, grouped as the batch groups them. The positions here are the
+// starting layout only: layoutMain() in main.cpp places every control from
+// the client size, so the window resizes and maximizes. Segoe UI 9.
+IDD_DELUGE_MAIN DIALOGEX 0, 0, 560, 380
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_VSCROLL
+EXSTYLE WS_EX_COMPOSITED
 CAPTION "Deluge"
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT           "Folder (frames, audio, output)", -1, 10, 18, 150, 10, SS_NOPREFIX
+    GROUPBOX        "Files", IDC_GRP_FILES, 4, 6, 552, 96
+    LTEXT           "Folder (frames, audio, output)", IDC_L_FOLDER, 10, 18, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_FOLDER, 162, 16, 254, 12, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...", IDC_B_FOLDER, 420, 15, 42, 13
-    LTEXT           "ffmpeg.exe", -1, 10, 32, 150, 10, SS_NOPREFIX
+    LTEXT           "ffmpeg.exe", IDC_L_FFMPEG, 10, 32, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_FFMPEG, 162, 30, 254, 12, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...", IDC_B_FFMPEG, 420, 29, 42, 13
-    LTEXT           "Frame prefix", -1, 10, 46, 150, 10, SS_NOPREFIX
+    LTEXT           "Frame prefix", IDC_L_PREFIX, 10, 46, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_PREFIX, 162, 44, 120, 12, ES_AUTOHSCROLL
     LTEXT           "_####.bmp   (frame_0000.bmp to frame_9999.bmp)", IDC_PREFIX_SUFFIX, 286, 46, 176, 10, SS_NOPREFIX
-    LTEXT           "Audio file", -1, 10, 60, 150, 10, SS_NOPREFIX
+    LTEXT           "Audio file", IDC_L_AUDIO, 10, 60, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_AUDIO, 162, 58, 254, 12, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...", IDC_B_AUDIO, 420, 57, 42, 13
-    LTEXT           "Output MP4", -1, 10, 74, 150, 10, SS_NOPREFIX
+    LTEXT           "Output MP4", IDC_L_OUT, 10, 74, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_OUT, 162, 72, 254, 12, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...", IDC_B_OUT, 420, 71, 42, 13
-    LTEXT           "Spatial Media Metadata Injector.exe", -1, 10, 88, 150, 10, SS_NOPREFIX
+    LTEXT           "Spatial Media Metadata Injector.exe", IDC_L_INJECTOR, 10, 88, 150, 10, SS_NOPREFIX
     EDITTEXT        IDC_F_INJECTOR, 162, 86, 254, 12, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse...", IDC_B_INJECTOR, 420, 85, 42, 13
-    GROUPBOX        "Files", -1, 4, 6, 464, 96
-    LTEXT           "Input frame rate", -1, 10, 120, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_INFPS, 100, 118, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Output frame rate (-r)", -1, 10, 134, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_OUTFPS, 100, 132, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Video encoder (-c:v)", -1, 10, 148, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_VCODEC, 100, 146, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Preset", -1, 10, 162, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_PRESET, 100, 160, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "CRF", -1, 10, 176, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_CRF, 100, 174, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Profile (-profile:v)", -1, 10, 190, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_PROFILE, 100, 188, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Tag (-tag:v)", -1, 10, 204, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_TAG, 100, 202, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 vbv-maxrate (kbit/s)", -1, 10, 218, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_MAXRATE, 100, 216, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 vbv-bufsize (kbit)", -1, 162, 120, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_BUFSIZE, 252, 118, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 keyint", -1, 162, 134, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_KEYINT, 252, 132, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 min-keyint", -1, 162, 148, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_MINKEYINT, 252, 146, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 bframes", -1, 162, 162, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_BFRAMES, 252, 160, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 colorprim", -1, 162, 176, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_PRIM, 252, 174, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 transfer", -1, 162, 190, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_TRC, 252, 188, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 colormatrix", -1, 162, 204, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_MATRIX, 252, 202, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "x265 range", -1, 162, 218, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_RANGE, 252, 216, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "scale out_color_matrix", -1, 314, 120, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_SMATRIX, 404, 118, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "scale out_range", -1, 314, 134, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_SRANGE, 404, 132, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "scale flags", -1, 314, 148, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_SFLAGS, 404, 146, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Pixel format", -1, 314, 162, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_PIXFMT, 404, 160, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "-colorspace", -1, 314, 176, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_CSPACE, 404, 174, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "-color_primaries", -1, 314, 190, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_CPRIM, 404, 188, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "-color_trc", -1, 314, 204, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_CTRC, 404, 202, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "-color_range", -1, 314, 218, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_CRANGE, 404, 216, 56, 12, ES_AUTOHSCROLL
-    GROUPBOX        "Video", -1, 4, 108, 464, 124
-    CONTROL         "Loop the audio (-stream_loop -1)", IDC_F_LOOP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 249, 220, 10
-    LTEXT           "loudnorm I (LUFS)", -1, 10, 264, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_LI, 100, 262, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "loudnorm TP (dBTP)", -1, 10, 278, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_LTP, 100, 276, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "loudnorm LRA (LU)", -1, 10, 292, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_LRA, 100, 290, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Volume factor", -1, 10, 306, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_VOLUME, 100, 304, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Resample rate (Hz)", -1, 162, 264, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_ARATE, 252, 262, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "pan layout", -1, 162, 278, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_PANLAYOUT, 252, 276, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "pan c0 (W)", -1, 162, 292, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_C0, 252, 290, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "pan c1 (Y)", -1, 162, 306, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_C1, 252, 304, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "pan c2 (Z)", -1, 314, 264, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_C2, 404, 262, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "pan c3 (X)", -1, 314, 278, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_C3, 404, 276, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Audio encoder (-c:a)", -1, 314, 292, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_ACODEC, 404, 290, 56, 12, ES_AUTOHSCROLL
-    LTEXT           "Audio bitrate (-b:a)", -1, 314, 306, 88, 10, SS_NOPREFIX
-    EDITTEXT        IDC_F_ABITRATE, 404, 304, 56, 12, ES_AUTOHSCROLL
-    GROUPBOX        "Audio", -1, 4, 238, 464, 82
-    CONTROL         "-shortest (end with the shorter stream)", IDC_F_SHORTEST, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 337, 200, 10
-    CONTROL         "-movflags +faststart", IDC_F_FASTSTART, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 230, 337, 200, 10
-    GROUPBOX        "Container", -1, 4, 326, 464, 26
-    LTEXT           "Command line (Preview assembles it from the fields; Run executes it in the folder above):", -1, 10, 360, 450, 10, SS_NOPREFIX
-    EDITTEXT        IDC_PREVIEW, 10, 370, 452, 40, ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL
-    PUSHBUTTON      "Preview", IDC_BTN_PREVIEW, 10, 416, 50, 14
-    DEFPUSHBUTTON      "Run", IDC_BTN_RUN, 66, 416, 50, 14
-    PUSHBUTTON      "Defaults", IDC_BTN_DEFAULTS, 122, 416, 50, 14
-    PUSHBUTTON      "Save", IDC_BTN_SAVE, 178, 416, 50, 14
-    PUSHBUTTON      "About", IDC_BTN_ABOUT, 234, 416, 50, 14
-    PUSHBUTTON      "Close", IDCANCEL, 290, 416, 50, 14
+    GROUPBOX        "Video", IDC_GRP_VIDEO, 4, 108, 552, 96
+    LTEXT           "Input frame rate", IDC_L_INFPS, 10, 120, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_INFPS, 100, 118, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Output frame rate (-r)", IDC_L_OUTFPS, 10, 134, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_OUTFPS, 100, 132, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Video encoder (-c:v)", IDC_L_VCODEC, 10, 148, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_VCODEC, 100, 146, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Preset", IDC_L_PRESET, 10, 162, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_PRESET, 100, 160, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "CRF", IDC_L_CRF, 10, 176, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_CRF, 100, 174, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Profile (-profile:v)", IDC_L_PROFILE, 10, 190, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_PROFILE, 100, 188, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Tag (-tag:v)", IDC_L_TAG, 146, 120, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_TAG, 236, 118, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 vbv-maxrate (kb/s, 0 off)", IDC_L_MAXRATE, 146, 134, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_MAXRATE, 236, 132, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 vbv-bufsize (kb, 0 off)", IDC_L_BUFSIZE, 146, 148, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_BUFSIZE, 236, 146, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 keyint", IDC_L_KEYINT, 146, 162, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_KEYINT, 236, 160, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 min-keyint", IDC_L_MINKEYINT, 146, 176, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_MINKEYINT, 236, 174, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 bframes", IDC_L_BFRAMES, 146, 190, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_BFRAMES, 236, 188, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 colorprim", IDC_L_PRIM, 282, 120, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_PRIM, 372, 118, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 transfer", IDC_L_TRC, 282, 134, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_TRC, 372, 132, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 colormatrix", IDC_L_MATRIX, 282, 148, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_MATRIX, 372, 146, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "x265 range", IDC_L_RANGE, 282, 162, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_RANGE, 372, 160, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "scale out_color_matrix", IDC_L_SMATRIX, 282, 176, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_SMATRIX, 372, 174, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "scale out_range", IDC_L_SRANGE, 282, 190, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_SRANGE, 372, 188, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "scale flags", IDC_L_SFLAGS, 418, 120, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_SFLAGS, 508, 118, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Pixel format", IDC_L_PIXFMT, 418, 134, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_PIXFMT, 508, 132, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "-colorspace", IDC_L_CSPACE, 418, 148, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_CSPACE, 508, 146, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "-color_primaries", IDC_L_CPRIM, 418, 162, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_CPRIM, 508, 160, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "-color_trc", IDC_L_CTRC, 418, 176, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_CTRC, 508, 174, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "-color_range", IDC_L_CRANGE, 418, 190, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_CRANGE, 508, 188, 40, 12, ES_AUTOHSCROLL
+    GROUPBOX        "Audio", IDC_GRP_AUDIO, 4, 210, 552, 68
+    CONTROL         "Loop the audio (-stream_loop -1)", IDC_F_LOOP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 221, 220, 10
+    LTEXT           "loudnorm I (LUFS)", IDC_L_LI, 10, 236, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_LI, 100, 234, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "loudnorm TP (dBTP)", IDC_L_LTP, 10, 250, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_LTP, 100, 248, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "loudnorm LRA (LU)", IDC_L_LRA, 10, 264, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_LRA, 100, 262, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Volume factor", IDC_L_VOLUME, 146, 236, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_VOLUME, 236, 234, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Resample rate (Hz)", IDC_L_ARATE, 146, 250, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_ARATE, 236, 248, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "pan layout", IDC_L_PANLAYOUT, 146, 264, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_PANLAYOUT, 236, 262, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "pan c0 (W)", IDC_L_C0, 282, 236, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_C0, 372, 234, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "pan c1 (Y)", IDC_L_C1, 282, 250, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_C1, 372, 248, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "pan c2 (Z)", IDC_L_C2, 282, 264, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_C2, 372, 262, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "pan c3 (X)", IDC_L_C3, 418, 236, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_C3, 508, 234, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Audio encoder (-c:a)", IDC_L_ACODEC, 418, 250, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_ACODEC, 508, 248, 40, 12, ES_AUTOHSCROLL
+    LTEXT           "Audio bitrate (-b:a)", IDC_L_ABITRATE, 418, 264, 88, 10, SS_NOPREFIX
+    EDITTEXT        IDC_F_ABITRATE, 508, 262, 40, 12, ES_AUTOHSCROLL
+    GROUPBOX        "Container", IDC_GRP_CONTAINER, 4, 284, 552, 26
+    CONTROL         "-shortest (end with the shorter stream)", IDC_F_SHORTEST, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 295, 200, 10
+    CONTROL         "-movflags +faststart", IDC_F_FASTSTART, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 230, 295, 200, 10
+    LTEXT           "Command line (Preview assembles it from the fields; Run executes it in the folder above):", IDC_PREVIEW_LABEL, 10, 318, 450, 10, SS_NOPREFIX
+    EDITTEXT        IDC_PREVIEW, 10, 328, 540, 40, ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL
+    PUSHBUTTON      "Preview", IDC_BTN_PREVIEW, 10, 374, 50, 14
+    DEFPUSHBUTTON      "Run", IDC_BTN_RUN, 66, 374, 50, 14
+    PUSHBUTTON      "Defaults", IDC_BTN_DEFAULTS, 122, 374, 50, 14
+    PUSHBUTTON      "Save", IDC_BTN_SAVE, 178, 374, 50, 14
+    PUSHBUTTON      "About", IDC_BTN_ABOUT, 234, 374, 50, 14
+    PUSHBUTTON      "Close", IDCANCEL, 290, 374, 50, 14
 END
 
 IDD_DELUGE_ABOUT DIALOGEX 0, 0, 280, 96
